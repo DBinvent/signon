@@ -50,9 +50,14 @@ pub(crate) fn checking_key(key: &[u8], what: &str) -> anyhow::Result<(Algorithm,
 mod tests {
     use super::*;
 
-    /// a throwaway P-256 key pair, for these tests only
-    pub(crate) const PRIVATE: &str = "-----BEGIN PRIVATE KEY-----\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgRgcdopYFE7F4eRKc\nJ46tFsiWNjbU5WI9+c46VXbqKcihRANCAAR9jK4I6ovWvp4w2YJk7nLww/dQrynm\nfiUJk3mAslU2kZiEN5OLtPmlje+nWFgpCrA4xY1+9Hnus7Ah0Ph/Ue7Y\n-----END PRIVATE KEY-----";
-    pub(crate) const PUBLIC: &str = "-----BEGIN PUBLIC KEY-----\nMFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEfYyuCOqL1r6eMNmCZO5y8MP3UK8p\n5n4lCZN5gLJVNpGYhDeTi7T5pY3vp1hYKQqwOMWNfvR57rOwIdD4f1Hu2A==\n-----END PUBLIC KEY-----";
+    /// a throwaway P-256 key pair, for these tests only - made here from a fixed scalar, so no key
+    /// text is in the repository (its trivy secret scan refuses one): the private key's PKCS#8 PEM
+    /// and the public key's
+    fn pair() -> (String, String) {
+        use p256::pkcs8::{EncodePrivateKey, EncodePublicKey, LineEnding};
+        let sk = p256::SecretKey::from_slice(&[0x11u8; 32]).unwrap();
+        (sk.to_pkcs8_pem(LineEnding::LF).unwrap().to_string(), sk.public_key().to_public_key_pem(LineEnding::LF).unwrap())
+    }
 
     #[derive(serde::Serialize, serde::Deserialize)]
     struct C { sub: String, exp: i64 }
@@ -72,16 +77,17 @@ mod tests {
     /// a secret stays HS256; neither takes the other's token
     #[test]
     fn a_pem_key_signs_es256_and_its_public_key_checks_it() {
-        let es = token(PRIVATE.as_bytes());
+        let (private, public) = pair();
+        let es = token(private.as_bytes());
         assert!(es.split('.').next().is_some_and(|h| h.len() > 10));
-        assert_eq!(signing_key(PRIVATE.as_bytes(), "t").unwrap().0, Algorithm::ES256);
-        assert!(check(PUBLIC.as_bytes(), &es), "the public key checks it");
-        assert!(check(PRIVATE.as_bytes(), &es), "the private key's public part checks it");
+        assert_eq!(signing_key(private.as_bytes(), "t").unwrap().0, Algorithm::ES256);
+        assert!(check(public.as_bytes(), &es), "the public key checks it");
+        assert!(check(private.as_bytes(), &es), "the private key's public part checks it");
         let hs = token(b"a shared secret");
         assert!(check(b"a shared secret", &hs));
-        assert!(!check(PUBLIC.as_bytes(), &hs), "an HS256 token is not taken where ES256 is checked");
+        assert!(!check(public.as_bytes(), &hs), "an HS256 token is not taken where ES256 is checked");
         assert!(!check(b"a shared secret", &es), "nor an ES256 one where HS256 is");
-        assert!(signing_key(PUBLIC.as_bytes(), "t").is_err(), "a public key signs nothing");
+        assert!(signing_key(public.as_bytes(), "t").is_err(), "a public key signs nothing");
         assert!(signing_key(b"", "t").is_err() && checking_key(b"", "t").is_err());
     }
 }
