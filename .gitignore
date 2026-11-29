@@ -35,3 +35,5 @@ target
 # The SAML test documents and their certificates: made by the tests where the directory is
 # missing (src/saml/fixture_gen.rs). The set signed by signxml stays on the machine that has it.
 /tests/fixtures/saml/
+# the IDE's own files
+.idea/

@@ -1,6 +1,6 @@
 [package]
 name = "signon"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2021"
 description = "Shared user management for the your backoffices: registration, email verification, login sessions, password reset and OAuth2 SSO"
 readme = "README.md"
@@ -67,7 +67,7 @@ permissions = ["dep:toml"]
 # schema_labac.yaml): IdP groups and attributes mapped to a subject, resources with ACL entries,
 # the evaluator ytproxy rewrites SQL with, a JWT of the subject and its version. Needs a
 # jsonwebtoken crypto backend: `jwt-rust-crypto` (the default) or `jwt-aws-lc`. Off by default.
-labac = ["dep:regex", "dep:jsonwebtoken"]
+labac = ["dep:regex", "dep:jsonwebtoken", "dep:p256"]
 # [opa] labac's levels from an OPA server where one is set for a kind: one
 # POST per subject version and kind, over the optional reqwest
 opa = ["labac", "dep:reqwest"]
@@ -75,7 +75,7 @@ opa = ["labac", "dep:reqwest"]
 # the PostgreSQL role it uses, in by OAuth2 client credentials (`POST /token`, a short JWT), an
 # API key or a PostgreSQL password - each switched on by `Config::service`. Needs a jsonwebtoken
 # crypto backend, as `labac`. Off by default.
-service-accounts = ["dep:jsonwebtoken"]
+service-accounts = ["dep:jsonwebtoken", "dep:p256"]
 # More messengers for `notify`, each a template: where a request goes, its headers, its body
 # (`src/notify/template.rs`). The templates are set at build time, not at run time: build.rs
 # turns `notify-templates.toml` - or the file SIGNON_NOTIFY_TEMPLATES names when the crate is
@@ -119,11 +119,15 @@ lettre = { version = "0.11", default-features = false, features = [
     "builder",
 ] }
 time = "0.3"
-schema_guard_tokio = "2.5"   # [labac] 2.5: the labac SQL part, labac::SQL
+schema_guard_tokio = "2.6"   # [labac] 2.6: the labac SQL part, labac::SQL - labac:sql:6, no key (the YT session lock)
 # The messages in six languages (locales/*.yml, src/i18n.rs): the API's error texts and the mail
 rust-i18n = "4"
 sha2 = "0.11"
+# [es256] a token key as an EC P-256 PEM: its public part, for signon's own checks of what it signs
+p256 = { version = "0.14", optional = true, default-features = false, features = ["pkcs8", "pem"] }
 base64 = "0.23"
+# [code-hash] the host's data key, wiped when dropped
+zeroize = "1"
 reqwest = { version = "0.12", default-features = false, features = [
     "json",
     "rustls-tls",
@@ -157,3 +161,4 @@ tower = { version = "0.5", features = ["util"] }
 # subscriber, but `send` reports its outcome through `tracing`, so an example
 # that says "check the log" has to install one.
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+

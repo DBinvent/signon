@@ -263,18 +263,30 @@ permissions = [{ scope = "etcd", key = "", range_end = "\u0000", perm = 3 }]
   `{token, expires_at, version}` (an app's `SET labac.token`); 8 hours unless set; 403 for an
   account no rule has mapped yet.
 - **The SQL half, optional:** `apply_sql(&pool, key)` - only where the configuration asks for
-  it - makes `labac.enter(token)` (SECURITY DEFINER: checks the HMAC ytproxy signed with,
-  through pgcrypto, and an expiry, and holds the signed token for the transaction;
-  `enter_token` makes one) and `labac.ids(kind, action)`, what an RLS policy compares a column
-  with - SECURITY DEFINER too, checking the held token again, so a value a session sets with
-  `set_config` itself is no subject. Held for the transaction: ytproxy calls `labac.enter`
-  inside it (in autocommit it is gone with the statement, and every policy denies). The SQL
+  it - makes `labac.ids(kind, action)`, `labac.level(name)` and `labac.any_id(kind, action)`, what
+  an RLS policy compares a column with. Since 1.2.0 (schema_guard 2.6, labac:sql:6) they read the
+  claims a connection was entered with - ytproxy's rls mode enters it with the YT extension's
+  session lock, `yt_session_enter(role, claims)` ([`labac::enter_claims`] makes the claims), which
+  alone writes `yt_cluster.labac_subject`, locked until ytproxy leaves: no token, no key, nothing
+  in a table to steal (`apply_sql` writes no key; its `key` is kept for the signature). The SQL
   is schema_guard's since its 2.5.0 (`schema_guard_tokio::labac::SQL`), and so are the policies:
   a table's `security: {schemaPath, alias, softDelete}` in its schema_guard YAML, deployed under
   schema_guard's `Rls` mode - the `alias` is the resource kind here, the `schemaPath` where a
   row's value of it is.
 - **One remap of an account at a time:** a sign-in and a SCIM change at once each go on from
   the version the other wrote.
+
+### Groups that encrypt columns (`labac_groups`)
+
+A labac group whose row in `labac_groups(name, encryption, config jsonb)` says `encryption` names the
+columns ytproxy encrypts for its members (yt-cluster secrets.md, transparent DB column encryption):
+`config` = `{"columns": {"db.schema.table.column": {"secret": ..., "type": ..., "previous": ...,
+"source": {"column": ..., "type": ...}, "version_column": ... | "in_place": true, "recovery": ...}}}`,
+each secret by its name in the cluster's store - never a key. `labac::enc_group` reads and checks one,
+`labac::enc_groups` the ones that encrypt now. A member's rights are its named level `enc`, set by the
+rules or `labac_levels` as `sal` is: 1 rotate, 2 decrypt, 3 decrypt and encrypt, 4 the apply job,
+5 the revert job, 6 admin - the only one to update a row's labels; each level does the ones below.
+The jobs log in to ytproxy as a service account of their own.
 
 ## Service accounts (feature `service-accounts`)
 
@@ -302,6 +314,27 @@ of them by a struct literal, rather than receiving it or with `Config::new`, add
 The redirect after an SSO sign-in (`303`) carries a page of its own: the sign-in worked, the link
 to go on, a meta refresh - for a browser, or a proxy, that does not follow it. A site replaces
 it with `Config::with_signed_in_page(html)`, `{url}` filled in escaped.
+
+## Keys and what the tables keep (1.2.0)
+
+- **The host's data key** (`Config::with_data_key`, 32 bytes or more, from the host's own store - in
+  YT, the cluster's secret store): a mailed code is kept as `HMAC-SHA256(data key, H1)` and the PKCE
+  verifier is made from it and the OAuth state at the callback, kept nowhere (`code_hash`). Without
+  one both still work - the code as its unkeyed hash, the verifier as it is - and that is said once
+  in the log.
+- **Hashing the code in the page:** `POST /verify/code` and `/oauth/pending/confirm` take
+  `code_hash` in place of `code`: `H1 = hex(SHA-256("signon-code/1|" + salt + "|" + code))`, the
+  salt the address for a verification code, `hex(SHA-256(token))` for a pending sign-in's. The
+  server makes the same `H1` of a `code` sent as it is.
+
+  ```js
+  const h = async (salt, code) => [...new Uint8Array(await crypto.subtle.digest("SHA-256",
+    new TextEncoder().encode(`signon-code/1|${salt}|${code.trim()}`)))].map(b => b.toString(16).padStart(2, "0")).join("");
+  ```
+- **Token keys:** the labac and service token keys (`token_key`) take an EC P-256 private key in
+  PEM (PKCS#8): tokens are then ES256, and whoever checks one - ytproxy's `token_key_file` - holds
+  only the public key and can make none. Any other bytes are an HS256 secret, as before. The
+  algorithm is the key's, never the token's.
 
 ## Environment
 

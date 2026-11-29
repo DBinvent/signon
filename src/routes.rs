@@ -662,8 +662,14 @@ async fn register(
 async fn send_verification(state: &AccountState, user_id: Uuid, email: &str) {
     let secret = token::secret();
     let code = token::short_code();
+    // [code-hash] kept as an HMAC of the client's hash of it, salted with the address: never the code
+    let key = state.config.data_key.as_ref();
+    if key.is_none() {
+        crate::code_hash::warn_unkeyed("verification code");
+    }
+    let kept = crate::code_hash::stored(key, &crate::code_hash::client_hash(email, &code));
     if let Err(e) =
-        db::set_verify_challenge(&state.pool, user_id, &token::hash(&secret), &code).await
+        db::set_verify_challenge(&state.pool, user_id, &token::hash(&secret), &kept).await
     {
         tracing::error!(%e, "set_verify_challenge");
         return;
@@ -725,7 +731,12 @@ async fn finish_verify(
 #[derive(Deserialize)]
 struct VerifyCodeReq {
     email: String,
+    /// the code as typed; or, in its place, `code_hash` - [code-hash] the client's hash of it
+    /// (`code_hash::client_hash` with the address as the salt), so the code never leaves the page
+    #[serde(default)]
     code: String,
+    #[serde(default)]
+    code_hash: Option<String>,
 }
 
 /// The type-it-in path, for the "we mailed you a 6-digit code" step. Safe only
@@ -758,10 +769,14 @@ async fn verify_code(
 
     let ttl = chrono::Duration::from_std(state.config.verify_ttl)
         .unwrap_or_else(|_| chrono::Duration::hours(24));
+    // [code-hash] what the table holds for the code - the code itself is never compared
+    let Some(want) = crate::code_hash::of_request(state.config.data_key.as_ref(), &email, &req.code, req.code_hash.as_deref()) else {
+        return credential_error().into_response();
+    };
     let matched = match db::consume_verify_code(
         &state.pool,
         user.id,
-        req.code.trim(),
+        &want,
         ttl,
         state.config.max_verify_attempts,
     )
@@ -1368,14 +1383,28 @@ async fn oauth_start(
 
     let state_value = token::secret();
     let nonce = token::secret();
-    let (verifier, challenge) = crate::oauth::pkce_pair();
+    // [code-hash] with the host's data key, the verifier is made from the state and kept nowhere -
+    // made again at the callback; without one, kept in oauth_states as before
+    let (verifier, challenge, kept_verifier) = match state.config.data_key.as_ref() {
+        Some(k) => {
+            let v = crate::code_hash::pkce_verifier(k, &state_value);
+            let c = crate::oauth::pkce_challenge(&v);
+            (v, c, String::new())
+        }
+        None => {
+            crate::code_hash::warn_unkeyed("PKCE verifier");
+            let (v, c) = crate::oauth::pkce_pair();
+            (v.clone(), c, v)
+        }
+    };
+    let _ = &verifier;
 
     if let Err(e) = db::put_oauth_state(
         &state.pool,
         db::NewOauthState {
             state_hash: &token::hash(&state_value),
             provider: configured.provider.key,
-            pkce_verifier: &verifier,
+            pkce_verifier: &kept_verifier,
             // Present means "link this provider to the account already signed
             // in", absent means "sign in or sign up with it".
             link_user_id: user.as_ref().map(|u| u.id),
@@ -1514,7 +1543,12 @@ async fn finish_oauth(
         return fail("provider no longer configured");
     };
 
-    let tokens = match configured.exchange_code(&code, &flow.pkce_verifier).await {
+    // [code-hash] kept nowhere: made again from the state the provider handed back
+    let verifier = match (flow.pkce_verifier.is_empty(), state.config.data_key.as_ref()) {
+        (true, Some(k)) => crate::code_hash::pkce_verifier(k, &state_value),
+        _ => flow.pkce_verifier.clone(),
+    };
+    let tokens = match configured.exchange_code(&code, &verifier).await {
         Ok(t) => t,
         Err(e) => {
             tracing::error!(%e, "oauth code exchange");
@@ -1885,7 +1919,13 @@ pub(crate) async fn mail_pending_code(state: &AccountState, token_hash: &str, em
 #[cfg(feature = "oauth")]
 async fn send_pending_code(state: &AccountState, token_hash: &str, email: &str, provider_key: &str) -> bool {
     let code = token::short_code();
-    match db::arm_pending_code(&state.pool, token_hash, email, &code).await {
+    // [code-hash] kept as an HMAC of the client's hash of it, salted with the pending token's hash
+    let key = state.config.data_key.as_ref();
+    if key.is_none() {
+        crate::code_hash::warn_unkeyed("sign-in code");
+    }
+    let kept = crate::code_hash::stored(key, &crate::code_hash::client_hash(token_hash, &code));
+    match db::arm_pending_code(&state.pool, token_hash, email, &kept).await {
         Ok(true) => {}
         Ok(false) => return false,
         Err(e) => {
@@ -2036,7 +2076,12 @@ async fn pending_resend(
 #[derive(Deserialize)]
 struct PendingConfirmReq {
     token: String,
+    /// the code as typed; or `code_hash` - [code-hash] the client's hash of it, salted with the
+    /// pending token's hash (sha256 hex of `token`)
+    #[serde(default)]
     code: String,
+    #[serde(default)]
+    code_hash: Option<String>,
 }
 
 /// The code proves the inbox; only now is the identity linked to the
@@ -2056,10 +2101,13 @@ async fn pending_confirm(
         return too_many().into_response();
     }
     let token_hash = token::hash(&req.token);
+    let Some(want) = crate::code_hash::of_request(state.config.data_key.as_ref(), &token_hash, &req.code, req.code_hash.as_deref()) else {
+        return credential_error().into_response();
+    };
     let pending = match db::consume_pending_code(
         &state.pool,
         &token_hash,
-        req.code.trim(),
+        &want,
         chrono::Duration::minutes(PENDING_TTL_MIN),
         state.config.max_verify_attempts,
     )

@@ -71,8 +71,8 @@ database:
                 description: sha256 hex of the emailed verification token. The token itself is 32 random bytes and is never stored, so a database read cannot activate an account.
             - column:
                 name: verify_code
-                type: varchar(10)
-                description: Short numeric code for the type-it-in confirmation path. Guarded by verify_attempts, not by secrecy.
+                type: varchar(64)
+                description: The type-it-in confirmation code, kept as an HMAC (the host's data key) of the client's hash of it, salted with the address - never the code itself (code_hash, yt-cluster secrets.md V4). Guarded by verify_attempts too.
             - column:
                 name: verify_attempts
                 type: int
@@ -481,6 +481,7 @@ database:
             - column:
                 name: pkce_verifier
                 type: varchar(128)
+                description: Empty with the host's data key - the verifier is then made from the state and kept nowhere (code_hash, yt-cluster secrets.md V5); the verifier itself only where no data key is set.
                 constraint:
                   nullable: false
             - column:
@@ -538,8 +539,8 @@ database:
                 type: varchar(256)
             - column:
                 name: code
-                type: varchar(10)
-                description: The six digit code mailed to email. Only ever matched inside the guarded UPDATE that spends it.
+                type: varchar(64)
+                description: The six digit code mailed to email, kept as an HMAC (the host's data key) of the client's hash of it, salted with the pending token's hash - never the code itself (code_hash). Only ever matched inside the guarded UPDATE that spends it.
             - column:
                 name: code_sent_at
                 type: timestamptz

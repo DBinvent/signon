@@ -192,36 +192,30 @@ fn hmac_is_rfc_4231s() {
         "60e431591ee0b67f0d8a26aacbf5b77f8e0bc6213728c5140546040f0ee37f54");
 }
 
-/// [labac] the SQL half: a token ytproxy signed holds its ids for the transaction; another
-/// key's, a changed one, an expired one are refused. Skipped where the extension cannot be made.
+/// [session-lock] the SQL half (labac:sql:6) reads the claims a connection was entered with -
+/// `yt_cluster.labac_subject`, which on a YT node only the extension's `yt_session_enter` writes;
+/// here, with no YT extension, the test sets it itself. No claims: no ids. Skipped where the SQL
+/// cannot be made.
 #[tokio::test]
-async fn the_sql_half_takes_only_a_token_ytproxy_signed() {
+async fn the_sql_half_reads_the_claims_entered() {
     let Some(pool) = crate::test_pool("labac-sql").await else { return };
     if let Err(e) = apply_sql(&pool, b"proxy-key").await {
         eprintln!("labac SQL skipped: {e}");
         return;
     }
     let ids: BTreeMap<String, Vec<String>> = [("table:select".to_string(), vec!["orders".to_string(), "items".to_string()])].into_iter().collect();
-    let t = enter_token(b"proxy-key", uid(), &ids, 60);
+    let claims = enter_claims(uid(), &ids, &["table:update".to_string()], &[("sal".to_string(), 4)].into_iter().collect());
     let mut tx = pool.begin().await.unwrap();
-    sqlx::query("SELECT labac.enter($1)").bind(&t).execute(&mut *tx).await.unwrap();
+    sqlx::query("SELECT set_config('yt_cluster.labac_subject', $1, true)").bind(&claims).execute(&mut *tx).await.unwrap();
     let (got,): (Vec<String>,) = sqlx::query_as("SELECT labac.ids('table', 'select')").fetch_one(&mut *tx).await.unwrap();
     assert_eq!(got, vec!["orders".to_string(), "items".to_string()]);
     let (none,): (Vec<String>,) = sqlx::query_as("SELECT labac.ids('table', 'delete')").fetch_one(&mut *tx).await.unwrap();
     assert!(none.is_empty());
+    let (any, sal): (bool, i32) = sqlx::query_as("SELECT labac.any_id('table', 'update'), labac.level('sal')").fetch_one(&mut *tx).await.unwrap();
+    assert!(any && sal == 4, "any and the level");
     tx.commit().await.unwrap();
     let (after,): (Vec<String>,) = sqlx::query_as("SELECT labac.ids('table', 'select')").fetch_one(&pool).await.unwrap();
-    assert!(after.is_empty(), "for its transaction only");
-    // an expired one, signed right: enter_token gives at least a second
-    let expired = {
-        use base64::Engine;
-        let payload = base64::engine::general_purpose::STANDARD.encode(serde_json::json!({ "sub": uid().to_string(), "exp": 1, "ids": ids }).to_string());
-        let sig: String = hmac_sha256(b"proxy-key", payload.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
-        format!("{}.{}", payload, sig)
-    };
-    for bad in [enter_token(b"other", uid(), &ids, 60), format!("{}x", t), expired] {
-        assert!(sqlx::query("SELECT labac.enter($1)").bind(&bad).execute(&pool).await.is_err(), "{bad}");
-    }
+    assert!(after.is_empty(), "set for its transaction only");
 }
 
 /// [review 2026-11-21] an entry shared down with a bare label is judged by the child's label,
@@ -271,7 +265,10 @@ async fn remaps_one_at_a_time_and_rules_that_do_not_read() {
     sqlx::query("DELETE FROM labac_rules").execute(&pool).await.unwrap();
 }
 
-/// [review 2026-11-21] the SQL half trusts no subject a session sets itself, nor a token with no expiry
+/// [review 2026-11-21] the SQL half trusts no subject a session sets itself, nor a token with no expiry.
+/// [session-lock] labac:sql:6: the old `labac.subject` is read no more, and no token function is left
+/// to take one; who writes `yt_cluster.labac_subject` is the YT extension's check hook (yt-cluster-tests
+/// topology/34c_session_lock.sh L6) - this database has no YT extension
 #[tokio::test]
 async fn the_sql_half_takes_no_subject_a_session_sets_itself() {
     let Some(pool) = crate::test_pool("labac-sql2").await else { return };
@@ -289,7 +286,7 @@ async fn the_sql_half_takes_no_subject_a_session_sets_itself() {
         let sig: String = hmac_sha256(b"proxy-key", payload.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
         format!("{}.{}", payload, sig)
     };
-    assert!(sqlx::query("SELECT labac.enter($1)").bind(&no_exp).execute(&pool).await.is_err(), "no expiry");
+    assert!(sqlx::query("SELECT labac.enter($1)").bind(&no_exp).execute(&pool).await.is_err(), "no token is taken: no labac.enter");
 }
 
 /// [labac] a person's own entry counts for that person only, and only while
@@ -434,14 +431,17 @@ async fn an_empty_key_and_a_role_bound_enter_token() {
     if apply_sql(&pool, b"proxy-key").await.is_err() {
         return;
     }
+    // [session-lock] labac:sql:6: the database checks no token and keeps no key - the YT extension's
+    // session lock holds the claims (yt-cluster secrets.md V1, P3a); the tokens above are ytproxy's
     let ids: BTreeMap<String, Vec<String>> = [("dept:select".to_string(), vec!["sales".to_string()])].into_iter().collect();
     let me: String = sqlx::query_scalar("SELECT session_user::text").fetch_one(&pool).await.unwrap();
-    let mine = enter_token_for(b"proxy-key", uid(), &me, &ids, 60);
-    let theirs = enter_token_for(b"proxy-key", uid(), "somebody_else", &ids, 60);
-    let ok: bool = sqlx::query_scalar("SELECT labac.checked($1) IS NOT NULL").bind(&mine).fetch_one(&pool).await.unwrap();
-    assert!(ok, "the login's own role");
-    let no: bool = sqlx::query_scalar("SELECT labac.checked($1) IS NULL").bind(&theirs).fetch_one(&pool).await.unwrap();
-    assert!(no, "another role's token is no subject here");
+    assert!(enter_token_for(b"proxy-key", uid(), &me, &ids, 60).contains('.'), "still made, for ytproxy's own check");
+    let gone: bool = sqlx::query_scalar("SELECT to_regclass('labac.key') IS NULL AND to_regprocedure('labac.checked(text)') IS NULL \
+        AND to_regprocedure('labac.enter_session(text)') IS NULL").fetch_one(&pool).await.unwrap();
+    assert!(gone, "no key table, no token functions");
+    let none: bool = sqlx::query_scalar("SELECT labac.ids('dept', 'select') = '{}' AND NOT labac.any_id('dept', 'select') AND labac.level('sal') = 0")
+        .fetch_one(&pool).await.unwrap();
+    assert!(none, "no person entered: no ids, no level");
 }
 
 /// [levels] a rule gives a named level - the highest of the rules that match, a capture of the claim
@@ -652,3 +652,47 @@ fn the_approval_scale() {
     let capped = Subject { ceiling: Some(3), ..of("officers") };
     assert!(acl.allowed(&capped, "queue", "payments", "recommend") && !acl.allowed(&capped, "queue", "payments", "veto"));
 }
+
+/// [session-lock] the claims are the JSON labac's policies read: ids by kind:action, any, levels
+#[test]
+fn the_claims_are_what_the_policies_read() {
+    let u = Uuid::nil();
+    let ids: BTreeMap<String, Vec<String>> = [("dept:select".to_string(), vec!["7".to_string(), "9".to_string()])].into();
+    let levels: BTreeMap<String, i16> = [("sal".to_string(), 3)].into();
+    let c: serde_json::Value = serde_json::from_str(&enter_claims(u, &ids, &["dept:delete".to_string()], &levels)).unwrap();
+    assert_eq!(c["ids"]["dept:select"], serde_json::json!(["7", "9"]));
+    assert_eq!(c["any"], serde_json::json!(["dept:delete"]));
+    assert_eq!(c["levels"]["sal"], 3);
+    assert!(c.get("exp").is_none() && c.get("role").is_none(), "no expiry, no role: the session holds them");
+}
+
+/// [colenc] a group's JSON reads to its columns - by db.schema.table.column, each its secret's name -
+/// and one that names no secret, a bad column, a source in another table, or both rotation modes is refused
+#[test]
+fn a_groups_encryption_json_is_read_and_checked() {
+    let g = enc_group("sales", &serde_json::json!({ "columns": {
+        "app.public.person.address": { "secret": "person-address-key", "previous": "person-address-key-2025",
+            "source": { "column": "address_plain", "type": "jsonb" }, "version_column": "address_key_ver", "type": "jsonb" },
+        "app.public.person.note": { "secret": "person-note-key", "in_place": true, "recovery": true } } })).unwrap();
+    assert_eq!(g.columns.len(), 2);
+    let a = &g.columns["app.public.person.address"];
+    assert_eq!((a.secret.as_str(), a.previous.as_deref(), a.r#type.as_str()), ("person-address-key", Some("person-address-key-2025"), "jsonb"));
+    assert_eq!(a.source.as_ref().unwrap().column, "address_plain");
+    assert!(g.columns["app.public.person.note"].in_place && g.columns["app.public.person.note"].recovery);
+    assert_eq!(g.columns["app.public.person.note"].r#type, "bytea", "bytea by default");
+    for bad in [serde_json::json!({}), serde_json::json!({ "columns": { "person.address": { "secret": "k" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "secret": "" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "secret": "k", "in_place": true, "version_column": "v" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "secret": "k", "source": { "column": "other.t" } } } })] {
+        assert!(enc_group("g", &bad).is_err(), "{bad}");
+    }
+}
+
+/// review 2026-11-26: no enter token is made under an EC key's PEM - an HMAC under public text
+#[test]
+fn no_enter_token_under_a_pem() {
+    let pem = b"-----BEGIN PUBLIC KEY-----\nMFkw\n-----END PUBLIC KEY-----\n";
+    assert!(enter_token(pem, uid(), &BTreeMap::new(), 60).is_empty());
+    assert!(!enter_token(b"0123456789abcdef0123456789abcdef", uid(), &BTreeMap::new(), 60).is_empty());
+}
+

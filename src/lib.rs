@@ -45,6 +45,8 @@ mod routes;
 mod subscribe;
 pub mod i18n;
 pub mod token;
+/// [code-hash] mailed codes and PKCE verifiers kept as nothing a reader of the tables can use
+pub mod code_hash;
 
 #[cfg(feature = "oauth")]
 pub mod jwt;
@@ -68,6 +70,9 @@ pub mod permissions;
 pub mod labac;
 #[cfg(feature = "service-accounts")]
 pub mod service;
+/// [es256] a token key: an EC P-256 PEM signs ES256, any other bytes HS256 (labac and service tokens)
+#[cfg(any(feature = "labac", feature = "service-accounts"))]
+mod jwt_key;
 
 /// [labac] [service] jsonwebtoken's crypto backend where a build has both (`--all-features`):
 /// the pure-Rust one named, once - as `jwt::backend` does for the `oauth` feature, which these

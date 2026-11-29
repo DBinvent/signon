@@ -242,3 +242,27 @@ database:
                 type: smallint
                 constraint:
                   nullable: false
+
+      - table:
+          tableName: labac_groups
+          description: A labac group that encrypts columns (yt-cluster secrets.md, transparent DB column encryption) - its columns as JSON, each with the store secret that keys it. ytproxy encrypts and decrypts them for the group's members, by their enc level.
+          columns:
+            - column:
+                name: name
+                type: varchar(255)
+                constraint:
+                  primaryKey: true
+                  nullable: false
+            - column:
+                name: encryption
+                type: boolean
+                defaultValue: "true"
+                description: The group encrypts columns - false keeps its row and stops it.
+                constraint:
+                  nullable: false
+            - column:
+                name: config
+                type: jsonb
+                description: 'columns: an object of db.schema.table.column to {secret, previous, source: {column, type}, version_column, in_place, recovery, type} - the secrets by their names in the store, never a key itself.'
+                constraint:
+                  nullable: false

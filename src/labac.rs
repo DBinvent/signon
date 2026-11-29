@@ -1094,8 +1094,9 @@ pub fn issue_at(key: &[u8], s: &Subject, ttl_secs: i64, levels: &BTreeMap<String
     }
     let now = chrono::Utc::now().timestamp();
     let c = TokenClaims { sub: s.user_id.to_string(), ver: s.version, iat: now, exp: now + ttl_secs.clamp(1, MAX_TTL), lv: levels.clone() };
-    let key = jsonwebtoken::EncodingKey::from_secret(key).map_err(|e| anyhow::anyhow!("labac token key: {e}"))?;
-    jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256), &c, &key)
+    // [es256] an EC P-256 PEM signs ES256, any other key HS256 (crate::jwt_key)
+    let (alg, key) = crate::jwt_key::signing_key(key, "labac token key")?;
+    jsonwebtoken::encode(&jsonwebtoken::Header::new(alg), &c, &key)
         .map_err(|e| anyhow::anyhow!("labac token: {e}"))
 }
 
@@ -1111,11 +1112,12 @@ pub fn verify_levels(key: &[u8], token: &str) -> anyhow::Result<(Uuid, i64, BTre
     if key.is_empty() {
         anyhow::bail!("labac token key: empty");
     }
-    let mut v = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    // [es256] checked with the public key where the key is an EC PEM: the algorithm is the key's
+    let (alg, key) = crate::jwt_key::checking_key(key, "labac token key")?;
+    let mut v = jsonwebtoken::Validation::new(alg);
     v.required_spec_claims = ["exp", "sub"].iter().map(|s| s.to_string()).collect();
     // [review 2026-11-21] a few seconds of clock skew, not jsonwebtoken's minute
     v.leeway = 5;
-    let key = jsonwebtoken::DecodingKey::from_secret(key).map_err(|e| anyhow::anyhow!("labac token key: {e}"))?;
     let d = jsonwebtoken::decode::<TokenClaims>(token, &key, &v)
         .map_err(|e| anyhow::anyhow!("labac token: {e}"))?;
     Ok((Uuid::parse_str(&d.claims.sub)?, d.claims.ver, d.claims.lv))
@@ -1128,22 +1130,112 @@ pub async fn current(pool: &PgPool, key: &[u8], token: &str) -> anyhow::Result<O
     Ok(subject(pool, user).await?.filter(|s| s.version == ver))
 }
 
+// ---- [colenc] the groups that encrypt columns ----------------------------------------------------
+
+/// [colenc] One encrypted column of a group (yt-cluster secrets.md, transparent DB column
+/// encryption): the store secret that keys it - by its name, never the key - and how it rotates
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EncColumn {
+    /// the store (skv) secret holding the key
+    pub secret: String,
+    /// the key before, during a rotation
+    #[serde(default)]
+    pub previous: Option<String>,
+    /// the plain column the values come from or go to: its name in the same table, and type
+    #[serde(default)]
+    pub source: Option<EncSource>,
+    /// a column holding each row's key version, during a rotation
+    #[serde(default)]
+    pub version_column: Option<String>,
+    /// the same bytea column holds plain values to encrypt in place
+    #[serde(default)]
+    pub in_place: bool,
+    /// whether the key has a copy under the recovery wrap: without one, deleting it erases for good
+    #[serde(default)]
+    pub recovery: bool,
+    /// the type the client sees (`bytea` unless set)
+    #[serde(default = "bytea")]
+    pub r#type: String,
+}
+
+fn bytea() -> String {
+    "bytea".to_string()
+}
+
+/// [colenc] the plain column of an encrypted one
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct EncSource {
+    pub column: String,
+    #[serde(default = "bytea")]
+    pub r#type: String,
+}
+
+/// [colenc] A group that encrypts: its columns by `db.schema.table.column`
+#[derive(Debug, Clone, PartialEq)]
+pub struct EncGroup {
+    pub name: String,
+    pub columns: BTreeMap<String, EncColumn>,
+}
+
+/// [colenc] A group's JSON (`labac_groups.config`) read and checked: each column named
+/// `db.schema.table.column`, a secret named, a version column and in-place not both, a source a
+/// column name alone
+pub fn enc_group(name: &str, config: &serde_json::Value) -> Result<EncGroup, String> {
+    let cols = config.get("columns").and_then(|c| c.as_object()).ok_or_else(|| format!("labac group {name}: no columns object"))?;
+    let mut columns = BTreeMap::new();
+    for (key, v) in cols {
+        if key.split('.').count() != 4 || key.split('.').any(|p| p.trim().is_empty()) {
+            return Err(format!("labac group {name}: {key} is not db.schema.table.column"));
+        }
+        let c: EncColumn = serde_json::from_value(v.clone()).map_err(|e| format!("labac group {name}: {key}: {e}"))?;
+        if c.secret.trim().is_empty() {
+            return Err(format!("labac group {name}: {key}: no secret named"));
+        }
+        if c.in_place && c.version_column.is_some() {
+            return Err(format!("labac group {name}: {key}: in_place or version_column, not both"));
+        }
+        if c.source.as_ref().is_some_and(|s| s.column.contains('.') || s.column.trim().is_empty()) {
+            return Err(format!("labac group {name}: {key}: a source is a column name of the same table"));
+        }
+        columns.insert(key.to_ascii_lowercase(), c);
+    }
+    Ok(EncGroup { name: name.to_string(), columns })
+}
+
+/// [colenc] The groups that encrypt now: each checked, one that does not read left out and said
+pub async fn enc_groups(pool: &PgPool) -> anyhow::Result<Vec<EncGroup>> {
+    let rows: Vec<(String, serde_json::Value)> = sqlx::query_as("SELECT name, config FROM labac_groups WHERE encryption ORDER BY name")
+        .fetch_all(pool).await?;
+    let mut out = Vec::new();
+    for (name, config) in rows {
+        match enc_group(&name, &config) {
+            Ok(g) => out.push(g),
+            Err(e) => tracing::warn!(error = %e, "labac: a group that encrypts, left out"),
+        }
+    }
+    Ok(out)
+}
+
 // ---- the SQL half (optional) ------------------------------------------------------
 
 /// [labac] The SQL half - schema_guard's since 2.5.0 (schema_guard installs it before
 /// the policies of a table's `security` declaration), applied here only when the configuration asks ([`apply_sql`]):
-/// `labac.enter(token)` - SECURITY DEFINER - checks the HMAC ytproxy signed a token with
-/// (pgcrypto) and holds what it says for the transaction; `labac.ids(kind, action)` is what an
-/// RLS policy compares a column with. The policies come from schema_guard (a table's `security`
-/// declaration, deployed under its rls mode); under lsr, ytproxy rewrites the statement instead.
+/// `labac.ids(kind, action)`, `labac.level(name)`, `labac.any_id(kind, action)` - what an RLS policy
+/// compares a column with - read the claims a connection was entered with. [session-lock] Since
+/// schema_guard 2.6 (labac:sql:6) no token and no key: ytproxy enters the connection with the YT
+/// extension's `yt_session_enter(role, claims)` ([`enter_claims`] makes the claims), which alone
+/// writes them, locked until it leaves (yt-cluster secrets.md V1). The policies come from
+/// schema_guard (a table's `security` declaration, deployed under its rls mode); under lsr, ytproxy
+/// rewrites the statement instead.
 pub const SQL: &str = schema_guard_tokio::security::SQL;
 
-/// [labac] The SQL half applied to a database, with the key ytproxy signs with: only where
-/// the configuration asks for it. Needs a role that may create the extension and the schema.
+/// [labac] The SQL half applied to a database: only where the configuration asks for it. Needs a
+/// role that may create the schema. [session-lock] schema_guard 2.6's labac:sql:6 has no key - the
+/// claims come from the YT extension's session lock - so `key` is no longer written: a key in
+/// a table sat plain in every database (yt-cluster secrets.md V1). Kept in the signature for its callers.
 pub async fn apply_sql(pool: &PgPool, key: &[u8]) -> anyhow::Result<()> {
+    let _ = key;
     sqlx::raw_sql(SQL).execute(pool).await?;
-    sqlx::query("INSERT INTO labac.key (id, secret) VALUES (1, $1) ON CONFLICT (id) DO UPDATE SET secret = EXCLUDED.secret")
-        .bind(key).execute(pool).await?;
     Ok(())
 }
 
@@ -1165,15 +1257,16 @@ fn hmac_sha256(key: &[u8], msg: &[u8]) -> [u8; 32] {
     Sha256::new().chain_update(opad).chain_update(inner).finalize().into()
 }
 
-/// [labac] What ytproxy hands `labac.enter`: the subject's account, the ids it may reach by
-/// `kind:action`, valid `ttl_secs` - signed with the key [`apply_sql`] set
+/// [labac] A signed token of the subject's account, the ids it may reach by `kind:action`, valid
+/// `ttl_secs` - what labac:sql:5's `labac.enter` checked. [session-lock] No database checks one since
+/// labac:sql:6: the rls mode hands [`enter_claims`] to the YT extension's session lock instead
 pub fn enter_token(key: &[u8], user_id: Uuid, ids: &BTreeMap<String, Vec<String>>, ttl_secs: i64) -> String {
     enter_token_body(key, serde_json::json!({ "sub": user_id.to_string(),
         "exp": chrono::Utc::now().timestamp() + ttl_secs.clamp(1, MAX_TTL), "ids": ids }))
 }
 
-/// [labac] [review 2026-11-21] [`enter_token`] for the login `role` only: labac.checked takes it in
-/// a session of that role alone (`session_user`), so a copy is no subject anywhere else
+/// [labac] [review 2026-11-21] [`enter_token`] for the login `role` only - labac:sql:5's
+/// labac.checked took it in a session of that role alone; kept for its callers since labac:sql:6
 pub fn enter_token_for(key: &[u8], user_id: Uuid, role: &str, ids: &BTreeMap<String, Vec<String>>, ttl_secs: i64) -> String {
     enter_token_body(key, serde_json::json!({ "sub": user_id.to_string(),
         "exp": chrono::Utc::now().timestamp() + ttl_secs.clamp(1, MAX_TTL), "ids": ids, "role": role }))
@@ -1192,8 +1285,21 @@ pub fn enter_token_with(key: &[u8], user_id: Uuid, role: Option<&str>, ids: &BTr
     enter_token_body(key, body)
 }
 
+/// [session-lock] The claims of a person, as labac's policies read them (labac:sql:6): its ids by
+/// `kind:action`, the kinds whose every id it has (`any`), its levels - the JSON ytproxy hands to the
+/// YT extension's `yt_session_enter(role, claims)`. No signature: the extension alone writes it.
+pub fn enter_claims(user_id: Uuid, ids: &BTreeMap<String, Vec<String>>, any: &[String], levels: &BTreeMap<String, i16>) -> String {
+    serde_json::json!({ "sub": user_id.to_string(), "ids": ids, "any": any, "levels": levels }).to_string()
+}
+
 fn enter_token_body(key: &[u8], body: serde_json::Value) -> String {
     use base64::Engine;
+    // review 2026-11-26: this HMAC is an HS256 secret's - an EC key's PEM is public text, and an HMAC
+    // under it anyone holding the public key could make: no token then
+    if key.starts_with(b"-----BEGIN ") {
+        tracing::error!("labac: an enter token is an HMAC of an HS256 secret - not of an EC key's PEM: none made");
+        return String::new();
+    }
     let payload = base64::engine::general_purpose::STANDARD.encode(body.to_string());
     let sig: String = hmac_sha256(key, payload.as_bytes()).iter().map(|b| format!("{:02x}", b)).collect();
     format!("{}.{}", payload, sig)

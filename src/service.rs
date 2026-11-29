@@ -166,8 +166,9 @@ pub fn issue(key: &[u8], a: &ServiceAccount, ttl: Duration) -> anyhow::Result<St
     let now = chrono::Utc::now().timestamp();
     let c = TokenClaims { sub: a.id.to_string(), name: a.name.clone(), role: a.pg_role.clone(), groups: a.group_list(),
         iat: now, exp: now + ttl.as_secs().max(1) as i64 };
-    let key = jsonwebtoken::EncodingKey::from_secret(key).map_err(|e| anyhow::anyhow!("service token key: {e}"))?;
-    jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256), &c, &key)
+    // [es256] an EC P-256 PEM signs ES256, any other key HS256 (crate::jwt_key)
+    let (alg, key) = crate::jwt_key::signing_key(key, "service token key")?;
+    jsonwebtoken::encode(&jsonwebtoken::Header::new(alg), &c, &key)
         .map_err(|e| anyhow::anyhow!("service token: {e}"))
 }
 
@@ -179,11 +180,12 @@ pub fn verify(key: &[u8], token: &str) -> anyhow::Result<ServiceAccount> {
 
 /// the token's account as it says it, and when it was issued
 fn claims(key: &[u8], token: &str) -> anyhow::Result<(ServiceAccount, i64)> {
-    let mut v = jsonwebtoken::Validation::new(jsonwebtoken::Algorithm::HS256);
+    // [es256] checked with the public key where the key is an EC PEM: the algorithm is the key's
+    let (alg, key) = crate::jwt_key::checking_key(key, "service token key")?;
+    let mut v = jsonwebtoken::Validation::new(alg);
     v.required_spec_claims = ["exp", "sub"].iter().map(|s| s.to_string()).collect();
     // [review 2026-11-21] a few seconds of clock skew, not jsonwebtoken's minute
     v.leeway = 5;
-    let key = jsonwebtoken::DecodingKey::from_secret(key).map_err(|e| anyhow::anyhow!("service token key: {e}"))?;
     let c = jsonwebtoken::decode::<TokenClaims>(token, &key, &v).map_err(|e| anyhow::anyhow!("service token: {e}"))?.claims;
     Ok((ServiceAccount { id: Uuid::parse_str(&c.sub)?, name: c.name, pg_role: c.role, groups: serde_json::to_string(&c.groups)?,
         enabled: true }, c.iat))

@@ -435,8 +435,13 @@ pub fn from_env(api_base_url: &str) -> Vec<Configured> {
 /// it.
 pub fn pkce_pair() -> (String, String) {
     let verifier = token::secret();
-    let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+    let challenge = pkce_challenge(&verifier);
     (verifier, challenge)
+}
+
+/// [code-hash] The S256 challenge of a verifier
+pub fn pkce_challenge(verifier: &str) -> String {
+    URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
 /// What a token endpoint hands back that this crate uses.

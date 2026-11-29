@@ -459,11 +459,14 @@ async fn amazon_callback(h: &Harness, email: &str, subject: &str) -> Reply {
 }
 
 async fn pending_code(h: &Harness, token: &str) -> String {
-    sqlx::query_scalar::<_, String>("SELECT code FROM pending_identities WHERE token_hash = $1")
+    // [code-hash] the table holds no code, only its keyed hash: the code is the mail's, as a person reads it
+    let email: String = sqlx::query_scalar("SELECT email FROM pending_identities WHERE token_hash = $1")
         .bind(crate::token::hash(token))
         .fetch_one(&h.state.pool)
         .await
-        .unwrap()
+        .unwrap();
+    let mail = crate::email::outbox::to(&email).pop().expect("the code was mailed");
+    mail.text.split(|c: char| !c.is_ascii_digit()).find(|w| w.len() == 6).expect("a six digit code in the mail").to_string()
 }
 
 #[tokio::test]

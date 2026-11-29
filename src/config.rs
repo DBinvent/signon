@@ -174,6 +174,12 @@ pub struct Config {
     /// call answers unauthorized and the feature is silently a no-op.
     #[cfg(feature = "cross-verify")]
     pub cross_verify_secret: Option<String>,
+
+    /// [code-hash] The host's data key, 32 bytes or more, from the host's own store (in YT, skv):
+    /// a mailed code is kept as an HMAC under it, and the PKCE verifier is made from it and the
+    /// state, kept nowhere (yt-cluster secrets.md V4, V5). `None`: both work as before, said in the
+    /// log once - see [`crate::code_hash`]. Never printed.
+    pub data_key: Option<crate::code_hash::DataKey>,
 }
 
 impl Config {
@@ -226,6 +232,7 @@ impl Config {
             cross_verify_url: None,
             #[cfg(feature = "cross-verify")]
             cross_verify_secret: None,
+            data_key: None,
         }
     }
 
@@ -404,9 +411,27 @@ impl Config {
         self
     }
 
+    /// [code-hash] The host's data key (see [`Config::data_key`]): `key` 32 bytes or more
+    pub fn with_data_key(mut self, key: impl Into<Vec<u8>>) -> Self {
+        let key = zeroize::Zeroizing::new(key.into());
+        // review 2026-11-26: a key anyone could guess keys nothing - under 32 bytes it is refused, and
+        // signon runs unkeyed, saying so as it does without one
+        if key.len() < 32 {
+            tracing::error!(len = key.len(), "signon: a data key of under 32 bytes is refused - codes and PKCE verifiers stay unkeyed");
+            self.data_key = None;
+            return self;
+        }
+        self.data_key = Some(crate::code_hash::DataKey::new(key.to_vec()));
+        self
+    }
+
     /// [labac] A person's database token and OPA: `GET /labac/token` answers when it has a key
     #[cfg(feature = "labac")]
     pub fn with_labac(mut self, labac: crate::labac::LabacConfig) -> Self {
+        // review 2026-11-26: a short HS256 secret can be found from one token - said where it is set
+        if let Some(k) = labac.token_key.as_ref().filter(|k| !k.starts_with(b"-----BEGIN ") && k.len() < 32) {
+            tracing::error!(len = k.len(), "signon: labac's token key is an HS256 secret of under 32 bytes - use an EC P-256 key (ES256), or a longer secret");
+        }
         self.labac = labac;
         self
     }

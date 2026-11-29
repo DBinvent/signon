@@ -2349,9 +2349,9 @@ dependencies = [
 
 [[package]]
 name = "schema_guard_tokio"
-version = "2.5.0"
+version = "2.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "911044f629937aa65c5b0fc7ae7f3a861e69bea50aca96275be46c2ed2b9fd0f"
+checksum = "e0f08712df51681e9f8f5ec8815055c809f463b17a8ab0b035f503de1193f00e"
 dependencies = [
  "lazy_static",
  "regex",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "signon"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "anyhow",
  "argon2",
@@ -2572,6 +2572,7 @@ dependencies = [
  "flate2",
  "jsonwebtoken",
  "lettre",
+ "p256",
  "quick-xml",
  "regex",
  "reqwest",
@@ -2591,6 +2592,7 @@ dependencies = [
  "urlencoding",
  "uuid",
  "x509-parser",
+ "zeroize",
 ]
 
 [[package]]
