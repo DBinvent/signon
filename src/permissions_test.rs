@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [permissions] etcd's ranges and how grants cover them (no database), then the table
 //! itself against `SIGNON_TEST_DB` (skipped with a note without one).
 use super::*;

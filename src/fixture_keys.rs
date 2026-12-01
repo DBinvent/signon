@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The private keys the tests sign with. None is in the repository (no file
 //! that is named private or holds a private key is pushed): the first test that needs one makes
 //! it with `openssl`, under `tests/fixtures/` of this checkout - `.gitignore` keeps it out - or

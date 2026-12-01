@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Per-site configuration. Everything a deployment needs to differ on lives
 //! here; the handlers themselves are identical across sites.
 

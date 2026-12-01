@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! In-process sliding-window rate limiting.
 //!
 //! Scope, stated plainly: this counts within one process. A service that is a

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! A generic OpenID Connect relying party, for customer-configured IdPs —
 //! a library: an SSO service drives it (feature `sso`).
 //!

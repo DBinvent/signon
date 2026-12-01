@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Every database statement in the crate.
 //!
 //! Runtime `sqlx::query`/`query_as`, not the `query!` macros — those need a

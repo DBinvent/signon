@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Signers for other crates' tests, behind the `test-support` feature: what
 //! a mock IdP needs to answer a relying party built on this crate. The keys
 //! are test keys, made with `openssl` on the machine that runs the tests the

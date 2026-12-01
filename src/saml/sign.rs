@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! An enveloped XML signature over one element of a test document: what `testing::saml` hands
 //! other crates' tests, and what makes the SAML test documents on a machine that does not have
 //! them (`fixture_gen`). It uses this crate's own C14N, so a document it signs says nothing

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Applies `schema.yaml` to a database, standalone.
 //!
 //! A service calls `signon::migrate` at startup; this is the

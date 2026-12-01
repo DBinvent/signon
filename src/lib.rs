@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Shared user management for web back offices.
 //!
 //! Each site owns its own database and mounts the same router:

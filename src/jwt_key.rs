@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [es256] The key a token is signed and checked with (yt-cluster secrets.md A5, R13).
 //!
 //! An EC P-256 private key in PEM (PKCS#8, `BEGIN PRIVATE KEY`) signs ES256: whoever checks a token

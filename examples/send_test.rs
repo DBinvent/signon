@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! One-shot mail deliverability check.
 //!
 //! Builds the same `Mailer` the services use, from the same environment, and

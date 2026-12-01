@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [permissions] What a role may do on a range of keys (feature `permissions`):
 //! an etcd server's permissions first, any key space after - `scope` names
 //! it. A range is etcd's: an empty `range_end` is the key alone, a single zero byte is

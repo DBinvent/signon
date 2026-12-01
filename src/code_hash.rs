@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [code-hash] A mailed code and a PKCE verifier are kept as nothing a reader of the tables could
 //! use (yt-cluster secrets.md V4, V5), under the host's data key ([`crate::config::Config::data_key`]):
 //!

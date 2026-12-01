@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Random secrets and how they are stored.
 //!
 //! Every emailed or cookie-carried secret in this crate follows the same

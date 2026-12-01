@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The messengers this build has a template for (feature `notify-templates`): each a request -
 //! where it goes, its headers, its body - with places a message and the site's own settings fill.
 //!

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [api] Sign-in and the session check for a caller that is not a browser - an etcd
 //! server, a gRPC API. The same accounts, the same rules as
 //! `/account/login` - the rate limits, SSO enforcement, the argon2 check, an unverified

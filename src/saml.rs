@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! SAML 2.0 service provider (feature `saml`): SP metadata, the AuthnRequest
 //! (HTTP-Redirect binding) and verification of the IdP's Response
 //! (HTTP-POST binding).

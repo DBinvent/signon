@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! OAuth2 / OIDC sign-in with the social providers.
 //!
 //! One authorization-code flow, described per provider by a table entry rather

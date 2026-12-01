@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Messages to people and to channels (feature `notify`): Slack, Microsoft Teams, Telegram, a generic webhook,
 //! and email through the crate's [`Mailer`].
 //!

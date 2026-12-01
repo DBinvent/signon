@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [api] Sign-in and the session check without a browser, against `SIGNON_TEST_DB`
 //! (skipped with a note without one).
 use super::*;

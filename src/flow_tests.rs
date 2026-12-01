@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! End-to-end sign-in flows: the real router, a real Postgres, and an
 //! in-process mock IdP / provider on a loopback port. Case ids are
 //! `SSO.md`'s.

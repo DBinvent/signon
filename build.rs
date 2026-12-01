@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! What is done ahead of the crate: with feature `notify-templates`, the messengers' templates
 //! are read from a TOML file and written out as Rust (build/notify_templates.rs); and in every
 //! build, a change of the messages (locales/) is made a reason to compile again.

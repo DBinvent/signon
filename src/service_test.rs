@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [service] service accounts: made, three ways in, the token
 use super::*;
 

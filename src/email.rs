@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Outbound mail.
 //!
 //! Shape borrowed from an earlier in-house mailer (lettre 0.11,

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [service] Service accounts (feature `service-accounts`, the table in
 //! `schema_service.yaml`): a program's account, not a person's, mapped to the PostgreSQL role
 //! it uses - ytproxy connects as that role, and labac applies to it as to a person

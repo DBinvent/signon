@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Password hashing and the policy around it.
 //!
 //! argon2id at the crate defaults (which track OWASP guidance), never SHA-1 -

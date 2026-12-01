@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! A small XML tree and Exclusive XML Canonicalization 1.0 (without
 //! comments) over it — exactly the part of XML-DSig a SAML signature needs,
 //! and nothing else.

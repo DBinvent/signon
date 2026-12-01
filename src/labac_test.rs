@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [labac] the subject the rules make, the levels the ACL gives, the token
 use super::*;
 

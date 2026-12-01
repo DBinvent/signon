@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! `id_token` verification and Apple's client-secret JWT.
 //!
 //! Used by Apple sign-in and by every customer OIDC connection, so it is the

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [labac] LABAC - Leveled Attribute-Based Access Control - on top of signon's roles
 //! (feature `labac`, the tables in `schema_labac.yaml`).
 //!

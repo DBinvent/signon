@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [i18n] The language of what this crate says to a person: the API's error texts and the mail it sends.
 //!
 //! The messages are in `locales/<lang>.yml`: English, and - written with the code, not reviewed by a native

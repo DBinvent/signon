@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Mail to an account that is not about the account itself — the welcome
 //! and its follow-up — the internal send log behind them, and the owner's
 //! way to turn them off.

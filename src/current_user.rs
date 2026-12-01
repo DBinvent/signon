@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Request-scoped identity.
 //!
 //! `CurrentUser` re-reads the account and its roles from the database on every

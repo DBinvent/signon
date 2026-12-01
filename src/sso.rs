@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Where sign-in provider configuration comes from at request time, and the
 //! small domain helpers SSO code on both sides of a federation needs.
 //!

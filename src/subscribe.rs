@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Mailing list for product updates and news.
 //!
 //! Ported from a landing site's waitlist, which keeps the same data in

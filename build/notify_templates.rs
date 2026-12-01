@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [notify-templates] The messengers a build of signon can send to, from a TOML file to Rust.
 //!
 //! The file is read when the crate is built and at no other time: `SIGNON_NOTIFY_TEMPLATES` names

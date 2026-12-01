@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The HTTP surface. Mounted by each service at `/account`.
 //!
 //! The invariants these handlers exist to uphold are in DESIGN.md §4; the two

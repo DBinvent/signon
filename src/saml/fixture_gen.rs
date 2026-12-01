@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The SAML test documents, made where they are not on the machine (nothing
 //! with a name or a key in it has to be pushed). `tests/fixtures/saml/` as it was first made holds
 //! documents signed by `signxml`, an independent XML-DSig implementation: where that set is

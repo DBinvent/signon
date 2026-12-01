@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! `SSO.md` SSO-18. The fixtures under `tests/fixtures/saml/` were signed by
 //! `signxml` (an independent XML-DSig implementation over libxml2), with a
 //! throwaway test key — see `idp_cert.pem`. The attack variants were derived

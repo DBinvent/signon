@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Sign-in federated through a separate SSO service (feature `sso-broker`).
 //!
 //! A site federated this way does not run any sign-in protocol
