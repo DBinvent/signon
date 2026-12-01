@@ -1,1 +1,1 @@
-1.2.0 - groups that encrypt columns, the enc level, ES256 tokens, mailed codes kept hashed
+1.2.0 - curve25519-dalek 5.1.0 in the lock: RUSTSEC-2026-0620, which failed the scheduled audit
