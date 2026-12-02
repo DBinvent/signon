@@ -1,0 +1,69 @@
+name: e2e
+
+# [e2e] End to end, as a site runs it: signon's router served over HTTP by a process of its own on
+# a real PostgreSQL, and a mock OIDC provider, another process - a password sign-in, the session
+# cookie, the origin guard, logout; ID tokens verified by the provider's keys over HTTP, the
+# person's groups mapped by labac to levels on the approval scale, and remapped (e2e/run.sh says
+# what is asserted; examples/e2e.rs is the site, the provider and the sign-in).
+#
+# One line coverage of it all: `cargo test --all-features` (as coverage.yml) and the program the
+# e2e runs are built for coverage (cargo llvm-cov show-env), and one report covers both. The
+# gate starts at 60% of the lines, to be raised to what this measures.
+on:
+  push:
+    branches-ignore: ["dependabot/**"]   # their pull request runs it
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 8 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8   # an estimate of 5 min, a cold build, + 50%
+    # the flow tests' scratch database and the e2e site's, on one throwaway server
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: signon_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SIGNON_TEST_DB: postgres://postgres:postgres@localhost:5432/signon_test
+      SIGNON_E2E_DB: postgres://postgres:postgres@localhost:5432/signon_e2e
+      E2E_WORK: ${{ github.workspace }}/e2e-work
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: sudo apt-get update && sudo apt-get install -y postgresql-client
+      # one step, so the coverage environment holds from the build to the report
+      - name: the tests and the end to end, built for coverage
+        run: |
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov clean --workspace
+          cargo test --all-features --no-fail-fast
+          cargo build --example e2e --features labac
+          e2e/run.sh
+          cargo llvm-cov report --lcov --output-path lcov-e2e.info
+          cargo llvm-cov report --summary-only | tail -3
+      - name: coverage check, unit and end to end, 60% of the lines
+        run: |
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov report --summary-only --fail-under-lines 60 | tail -1
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-work
+          path: e2e-work/
+          if-no-files-found: ignore
