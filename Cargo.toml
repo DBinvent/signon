@@ -1,6 +1,6 @@
 [package]
 name = "signon"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2021"
 description = "Shared user management for the your backoffices: registration, email verification, login sessions, password reset and OAuth2 SSO"
 readme = "README.md"
@@ -119,7 +119,7 @@ lettre = { version = "0.11", default-features = false, features = [
     "builder",
 ] }
 time = "0.3"
-schema_guard_tokio = "2.6"   # [labac] 2.6: the labac SQL part, labac::SQL - labac:sql:6, no key (the YT session lock)
+schema_guard_tokio = "2.6.2"   # [labac] 2.6: the labac SQL part, labac::SQL - labac:sql:6, no key (the YT session lock)
 # The messages in six languages (locales/*.yml, src/i18n.rs): the API's error texts and the mail
 rust-i18n = "4"
 sha2 = "0.11"
