@@ -270,6 +270,17 @@ permissions = [{ scope = "etcd", key = "", range_end = "\u0000", perm = 3 }]
   entry, on the resource or shared down from a parent (a private resource takes only its own);
   0 denies, the ceiling caps, and `Why` names the entry; `allowed`, `reach` (the ids allowed an
   action), `predicate` (`{column} = ANY($n)` with the ids, for ytproxy).
+- **The database's tree** (`labac::data`, since 1.3.0): a database, its schemas, tables and columns
+  as resources of the kinds `pg.database`, `pg.schema`, `pg.table`, `pg.column` - each id the
+  dotted path as PostgreSQL holds the names (`postgres.public.docs.note`), its parent by that path
+  unless `labac_resources` names one. A table's level covers each of its columns; a column's own
+  entries stand over it, and a private column takes only its own - hidden from whoever has none. A
+  level on a column gives the read of its table's whole rows (filtered by their labels and levels as
+  any read) - to write a column a person reaches its row (a schema or a database asks no level) -
+  unless the table is private (`Acl::table_level`, `column_level`, `column_allowed`). A table none of
+  whose tree has an entry is not governed (`Acl::governs`): its columns are left to the node's
+  grants. A database is open to every subject; ytproxy checks each column a statement reads or
+  writes, and narrows a `*` to the columns the person may read.
 - **The token:** `issue(key, &subject, ttl)` - a JWT of the account and its version, HS256;
   `current(&pool, key, token)` answers the subject only while the version is the current one.
   `Config::with_labac(LabacConfig { token_key, token_ttl, .. })` opens `GET /labac/token`

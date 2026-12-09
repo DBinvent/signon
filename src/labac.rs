@@ -25,6 +25,10 @@
 //!   own. 0 denies, the ceiling caps it, and [`Why`] says which entry gave it. `reach` - the
 //!   ids allowed an action; `predicate` - a SQL fragment with its parameters, for ytproxy to
 //!   rewrite a statement with.
+//! - **The database's tree** ([`data`]): a database, schema, table and column as resources of the
+//!   kinds `pg.*` - a column's level over its table's, a private column hidden, and a level on a
+//!   column giving the read of its table's rows (inheritance up); ytproxy checks each column a
+//!   statement reads or writes by it.
 //! - **The token** ([`issue`], [`current`]): a JWT carrying the subject's account and version,
 //!   HS256 under a key the site holds; a token of an older version is stale at once.
 //!
@@ -453,6 +457,10 @@ pub struct Acl {
 /// how many parents up a level looks at most: a loop in the data ends there
 const MAX_DEPTH: usize = 64;
 
+/// [labac-columns] the database's own tree - database, schema, table, column - as resources
+#[path = "labac_data.rs"]
+pub mod data;
+
 /// [levels] the resource id of an entry that is for every resource of its kind. No resource has it.
 pub const ANY: &str = "*";
 
@@ -540,7 +548,8 @@ impl Acl {
             if own && r.is_some_and(|r| r.private) {
                 break;
             }
-            at = r.and_then(|r| r.parent.clone());
+            // [labac-columns] a resource of the database's tree: its parent by its id, unless its row names one
+            at = r.and_then(|r| r.parent.clone()).or_else(|| data::parent_of(&k.0, &k.1));
             own = false;
         }
         if let Some(c) = s.ceiling {
