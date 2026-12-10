@@ -268,7 +268,7 @@ async fn remaps_one_at_a_time_and_rules_that_do_not_read() {
 
 /// [review 2026-11-21] the SQL half trusts no subject a session sets itself, nor a token with no expiry.
 /// [session-lock] labac:sql:6: the old `labac.subject` is read no more, and no token function is left
-/// to take one; who writes `yt_cluster.labac_subject` is the YT extension's check hook (yt-cluster-tests
+/// to take one; who writes `yt_cluster.labac_subject` is the YT extension's check hook (yt-cluster-lite/tests
 /// topology/34c_session_lock.sh L6) - this database has no YT extension
 #[tokio::test]
 async fn the_sql_half_takes_no_subject_a_session_sets_itself() {
