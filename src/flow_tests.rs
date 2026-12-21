@@ -546,6 +546,28 @@ async fn sso05_a_replayed_state_is_refused() {
     assert!(replay.location().ends_with("error=oauth"));
 }
 
+// ---- [oidc-provider] the site's own OpenID provider ------------------------------------------
+
+#[tokio::test]
+async fn the_site_s_own_openid_provider_signs_in_through_its_userinfo() {
+    let h = harness_or_skip!();
+    let mut own = Configured::own("oidc-client", ClientSecret::Static("s".into()),
+        crate::oauth::redirect_uri_for(&format!("{SITE}/api"), "oidc"), h.idp.endpoints("")).expect("the own provider");
+    own.label = Some("YT global".into());
+    h.snapshot(vec![own]);
+    let list = h.get("/account/oauth", None).await;
+    assert_eq!((list.body["providers"][0]["key"].as_str(), list.body["providers"][0]["name"].as_str()), (Some("oidc"), Some("YT global")));
+    let start = h.get("/account/oauth/oidc/start", None).await;
+    assert_eq!(start.status, StatusCode::SEE_OTHER, "{:?}", start.body);
+    let q = query_of(&start.location());
+    assert!(q.contains_key("code_challenge"), "PKCE");
+    let email = format!("{}@id.test", unique("o"));
+    let code = h.idp.grant(None, json!({"sub": unique("o-"), "email": email, "email_verified": true, "name": "O"}));
+    let r = h.get(&format!("/account/oauth/oidc/callback?code={code}&state={}", urlencoding::encode(&q["state"])), None).await;
+    let cookie = r.session().expect("signed in");
+    assert_eq!(h.me(&cookie).await.body["email"], email);
+}
+
 
 // ---- federated through an SSO service (feature `sso-broker`) -------------------
 //

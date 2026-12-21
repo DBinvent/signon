@@ -603,6 +603,9 @@ pub struct LabacConfig {
     pub token_key: Option<Vec<u8>>,
     /// how long such a token lasts (8 hours unless set)
     pub token_ttl: Option<std::time::Duration>,
+    /// [aud] the database the `/labac/token` page's tokens open (`aud`, [`issue_for`]): the one
+    /// these labac tables are in, when each database has its own; `None`: none named, as before
+    pub token_db: Option<String>,
     /// [opa] where an OPA server gives the levels
     #[cfg(feature = "opa")]
     pub opa: Option<Arc<Opa>>,
@@ -612,7 +615,7 @@ impl std::fmt::Debug for LabacConfig {
     /// the key is a secret: only whether there is one
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("LabacConfig").field("token_key", &self.token_key.as_ref().map(|_| "<redacted>"))
-            .field("token_ttl", &self.token_ttl).finish()
+            .field("token_ttl", &self.token_ttl).field("token_db", &self.token_db).finish()
     }
 }
 
@@ -1084,6 +1087,9 @@ struct TokenClaims {
     /// [levels] the levels the token was minted for; left out: no top
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     lv: BTreeMap<String, i16>,
+    /// [aud] the database the token opens ([`issue_for`]); left out: none named, as before
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    aud: Option<String>,
 }
 
 /// [review 2026-11-21] the longest a token lasts, whatever is asked: 30 days
@@ -1097,13 +1103,24 @@ pub fn issue(key: &[u8], s: &Subject, ttl_secs: i64) -> anyhow::Result<String> {
 /// [levels] [`issue`] for the levels asked (`lv`): the token's tops - a session entered with it
 /// works at them and no higher, whatever the person's own. None asked: no top, the person's own.
 pub fn issue_at(key: &[u8], s: &Subject, ttl_secs: i64, levels: &BTreeMap<String, i16>) -> anyhow::Result<String> {
+    issue_for(key, s, ttl_secs, levels, None)
+}
+
+/// [aud] [`issue_at`], the token naming the database it opens (`aud`) when `db` is given: one
+/// database's token - a tenant's, in YT global - is refused by [`verify`] and by
+/// [`verify_for`] for any other database. `None`: none named, as [`issue_at`].
+pub fn issue_for(key: &[u8], s: &Subject, ttl_secs: i64, levels: &BTreeMap<String, i16>, db: Option<&str>) -> anyhow::Result<String> {
     crate::jwt_backend();
     // [review 2026-11-21] an empty key signs nothing: anyone could sign with it too
     if key.is_empty() {
         anyhow::bail!("labac token key: empty");
     }
+    if db.is_some_and(|d| d.trim().is_empty()) {
+        anyhow::bail!("labac token: an empty database names none");
+    }
     let now = chrono::Utc::now().timestamp();
-    let c = TokenClaims { sub: s.user_id.to_string(), ver: s.version, iat: now, exp: now + ttl_secs.clamp(1, MAX_TTL), lv: levels.clone() };
+    let c = TokenClaims { sub: s.user_id.to_string(), ver: s.version, iat: now, exp: now + ttl_secs.clamp(1, MAX_TTL), lv: levels.clone(),
+        aud: db.map(str::to_string) };
     // [es256] an EC P-256 PEM signs ES256, any other key HS256 (crate::jwt_key)
     let (alg, key) = crate::jwt_key::signing_key(key, "labac token key")?;
     jsonwebtoken::encode(&jsonwebtoken::Header::new(alg), &c, &key)
@@ -1116,8 +1133,24 @@ pub fn verify(key: &[u8], token: &str) -> anyhow::Result<(Uuid, i64)> {
 }
 
 /// [levels] [`verify`], and the levels the token was minted for: its tops. A token with none - one
-/// issued before the levels too - has no top.
+/// issued before the levels too - has no top. A token naming a database ([`issue_for`]) is
+/// refused here: it opens that database only, through [`verify_for`].
 pub fn verify_levels(key: &[u8], token: &str) -> anyhow::Result<(Uuid, i64, BTreeMap<String, i16>)> {
+    decode_token(key, token, None)
+}
+
+/// [aud] [`verify_levels`] for the database `db`: the token must name it (`aud`, [`issue_for`]) -
+/// one naming another database, or none, is refused
+pub fn verify_for(key: &[u8], token: &str, db: &str) -> anyhow::Result<(Uuid, i64, BTreeMap<String, i16>)> {
+    if db.trim().is_empty() {
+        anyhow::bail!("labac token: an empty database names none");
+    }
+    decode_token(key, token, Some(db))
+}
+
+/// The claims of `token` under `key`: signature, expiry and the database - `Some`: it must name
+/// that one; `None`: it must name none
+fn decode_token(key: &[u8], token: &str, db: Option<&str>) -> anyhow::Result<(Uuid, i64, BTreeMap<String, i16>)> {
     crate::jwt_backend();
     if key.is_empty() {
         anyhow::bail!("labac token key: empty");
@@ -1126,6 +1159,11 @@ pub fn verify_levels(key: &[u8], token: &str) -> anyhow::Result<(Uuid, i64, BTre
     let (alg, key) = crate::jwt_key::checking_key(key, "labac token key")?;
     let mut v = jsonwebtoken::Validation::new(alg);
     v.required_spec_claims = ["exp", "sub"].iter().map(|s| s.to_string()).collect();
+    // [aud] jsonwebtoken refuses a token naming an audience when none is asked for
+    if let Some(db) = db {
+        v.set_audience(&[db]);
+        v.required_spec_claims.insert("aud".to_string());
+    }
     // [review 2026-11-21] a few seconds of clock skew, not jsonwebtoken's minute
     v.leeway = 5;
     let d = jsonwebtoken::decode::<TokenClaims>(token, &key, &v)
@@ -1140,14 +1178,27 @@ pub async fn current(pool: &PgPool, key: &[u8], token: &str) -> anyhow::Result<O
     Ok(subject(pool, user).await?.filter(|s| s.version == ver))
 }
 
+/// [aud] [`current`] for a token of the database `db` ([`verify_for`]), its subject read from
+/// `pool` - that database's own labac tables
+pub async fn current_for(pool: &PgPool, key: &[u8], token: &str, db: &str) -> anyhow::Result<Option<Subject>> {
+    let (user, ver, _) = verify_for(key, token, db)?;
+    Ok(subject(pool, user).await?.filter(|s| s.version == ver))
+}
+
 // ---- [colenc] the groups that encrypt columns ----------------------------------------------------
 
 /// [colenc] One encrypted column of a group (yt-cluster secrets.md, transparent DB column
 /// encryption): the store secret that keys it - by its name, never the key - and how it rotates
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct EncColumn {
-    /// the store (skv) secret holding the key
+    /// the store (skv) secret holding the key - none for a column keyed by its rows' owners
+    #[serde(default)]
     pub secret: String,
+    /// [ukey] the column naming each row's owner, a user: the row's value sealed under that user's
+    /// session key (yt-cluster secrets.md, user and tenant keys), opened by that user and the base
+    /// only - not by the group; no `secret`, `previous`, `version_column` or `in_place` with it
+    #[serde(default)]
+    pub owner_column: Option<String>,
     /// the key before, during a rotation
     #[serde(default)]
     pub previous: Option<String>,
@@ -1188,8 +1239,8 @@ pub struct EncGroup {
 }
 
 /// [colenc] A group's JSON (`labac_groups.config`) read and checked: each column named
-/// `db.schema.table.column`, a secret named, a version column and in-place not both, a source a
-/// column name alone
+/// `db.schema.table.column`, a secret named - or an owner column alone (ukey) -, a version column and
+/// in-place not both, a source a column name alone
 pub fn enc_group(name: &str, config: &serde_json::Value) -> Result<EncGroup, String> {
     let cols = config.get("columns").and_then(|c| c.as_object()).ok_or_else(|| format!("labac group {name}: no columns object"))?;
     let mut columns = BTreeMap::new();
@@ -1198,8 +1249,17 @@ pub fn enc_group(name: &str, config: &serde_json::Value) -> Result<EncGroup, Str
             return Err(format!("labac group {name}: {key} is not db.schema.table.column"));
         }
         let c: EncColumn = serde_json::from_value(v.clone()).map_err(|e| format!("labac group {name}: {key}: {e}"))?;
-        if c.secret.trim().is_empty() {
-            return Err(format!("labac group {name}: {key}: no secret named"));
+        match &c.owner_column {
+            Some(o) => {
+                if o.trim().is_empty() || o.contains('.') {
+                    return Err(format!("labac group {name}: {key}: an owner_column is a column name of the same table"));
+                }
+                if !c.secret.trim().is_empty() || c.previous.is_some() || c.version_column.is_some() || c.in_place {
+                    return Err(format!("labac group {name}: {key}: owner_column keys it by its rows' owners - no secret, previous, version_column or in_place"));
+                }
+            }
+            None if c.secret.trim().is_empty() => return Err(format!("labac group {name}: {key}: no secret named")),
+            None => {}
         }
         if c.in_place && c.version_column.is_some() {
             return Err(format!("labac group {name}: {key}: in_place or version_column, not both"));

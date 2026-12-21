@@ -1335,7 +1335,7 @@ async fn oauth_providers(State(state): State<AccountState>) -> Response {
         .map(|c| {
             json!({
                 "key": c.provider.key,
-                "name": c.provider.display_name,
+                "name": c.label(),
                 // API-relative, for clients that prefix `/api` themselves…
                 "start": format!("/account/oauth/{}/start", c.provider.key),
                 // …and the site path newer clients navigate to as is.
@@ -1692,7 +1692,7 @@ pub(crate) fn labac_token_answer_at(config: &crate::config::Config, subject: Opt
         }
     };
     let ttl = (config.labac.token_ttl.unwrap_or(crate::labac::TOKEN_TTL).as_secs().min(crate::labac::MAX_TTL as u64).max(1)) as i64;
-    let token = match crate::labac::issue_at(key, s, ttl, &levels) {
+    let token = match crate::labac::issue_for(key, s, ttl, &levels, config.labac.token_db.as_deref()) {
         Ok(t) => t,
         Err(e) => {
             tracing::error!(%e, "labac token");
@@ -1859,6 +1859,14 @@ pub(crate) async fn account_for_proven_email(
 
 // ---- pending identities (Amazon, Facebook) ---------------------------------
 
+/// [oidc-provider] A provider's name as its button shows it: the live configuration's label (the
+/// site's own provider's `OAUTH_OIDC_NAME`), else the provider's own
+#[cfg(feature = "oauth")]
+fn provider_label(state: &AccountState, key: &str) -> Option<String> {
+    state.sso.current().provider(key).map(|c| c.label().to_string())
+        .or_else(|| crate::oauth::provider_by_key(key).map(|p| p.display_name.to_string()))
+}
+
 /// Parks a sign-in from a provider that does not vouch for the address and
 /// sends the browser to the page that finishes it with a mailed code.
 #[cfg(feature = "oauth")]
@@ -1873,6 +1881,7 @@ async fn start_pending(
     let secret = token::secret();
     let token_hash = token::hash(&secret);
     let via = format!("oauth:{provider_key}");
+    let label = provider_label(state, provider_key);
     let pending = db::NewPending {
         provider: provider_key,
         provider_user_id: &profile.subject,
@@ -1880,7 +1889,7 @@ async fn start_pending(
         display_name: profile.name.as_deref(),
         redirect_to,
         via: Some(&via),
-        label: crate::oauth::provider_by_key(provider_key).map(|p| p.display_name),
+        label: label.as_deref(),
         ..Default::default()
     };
     if let Err(e) = db::create_pending_identity(&state.pool, &token_hash, &pending).await {
@@ -1934,9 +1943,8 @@ async fn send_pending_code(state: &AccountState, token_hash: &str, email: &str, 
             return false;
         }
     }
-    let provider = crate::oauth::provider_by_key(provider_key)
-        .map(|p| p.display_name)
-        .unwrap_or(provider_key);
+    let provider = provider_label(state, provider_key).unwrap_or_else(|| provider_key.to_string());
+    let provider = provider.as_str();
     let (subject, text, html) = Templates::sign_in_code(crate::i18n::current(), &state.config.product_name, provider, &code);
     state.mailer.send(email, &subject, text, html).await;
     true
@@ -1976,9 +1984,7 @@ async fn pending_status(State(state): State<AccountState>, Query(q): Query<Pendi
         Ok(p) => p,
         Err(r) => return r,
     };
-    let provider = crate::oauth::provider_by_key(&pending.provider)
-        .map(|p| p.display_name)
-        .unwrap_or("provider");
+    let provider = provider_label(&state, &pending.provider).unwrap_or_else(|| "provider".to_string());
     Json(json!({
         "provider": pending.provider,
         "provider_name": provider,
@@ -2229,7 +2235,7 @@ async fn ask_to_create(state: &AccountState, pending: &db::PendingIdentity, emai
     let label = pending
         .label
         .clone()
-        .or_else(|| crate::oauth::provider_by_key(&pending.provider).map(|p| p.display_name.to_string()))
+        .or_else(|| provider_label(state, &pending.provider))
         .unwrap_or_else(|| pending.provider.clone());
     let via = pending.via.clone().unwrap_or_else(|| format!("oauth:{}", pending.provider));
     let row = db::NewPending {

@@ -288,6 +288,10 @@ permissions = [{ scope = "etcd", key = "", range_end = "\u0000", perm = 3 }]
   login through ytproxy, for psql and the like), or with `Accept: application/json`
   `{token, expires_at, version}` (an app's `SET labac.token`); 8 hours unless set; 403 for an
   account no rule has mapped yet.
+- **A database's token** (1.4.0): `issue_for(key, &subject, ttl, &levels, Some(db))` names the
+  database the token opens (`aud`); `verify_for(key, token, db)` and `current_for(&pool, key,
+  token, db)` take it for that database only, and `verify` refuses it - one tenant's token opens
+  no other's database. `LabacConfig::token_db` makes the token page's tokens name it.
 - **The SQL half, optional:** `apply_sql(&pool, key)` - only where the configuration asks for
   it - makes `labac.ids(kind, action)`, `labac.level(name)` and `labac.any_id(kind, action)`, what
   an RLS policy compares a column with. Since 1.2.0 (schema_guard 2.6, labac:sql:6) they read the
@@ -379,9 +383,10 @@ it with `Config::with_signed_in_page(html)`, `{url}` filled in escaped.
 | `CF_ACCOUNT_ID` `CF_EMAIL_TOKEN` `EMAIL_FROM` | Cloudflare Email Sending — required when `EMAIL_PROVIDER=cloudflare` |
 | `EMAIL_FROM_NAME` | optional display name on the envelope sender |
 | `NOTIFY_TO` | comma separated; who gets "someone subscribed" alerts. Unset means nobody is told |
-| `OAUTH_<PROVIDER>_CLIENT_ID` / `_CLIENT_SECRET` | enables that provider — `GITHUB`, `LINKEDIN`, `GOOGLE`, `AMAZON`, `FACEBOOK`, `MICROSOFT` |
+| `OAUTH_<PROVIDER>_CLIENT_ID` / `_CLIENT_SECRET` | enables that provider — `GITHUB`, `LINKEDIN`, `GOOGLE`, `AMAZON`, `FACEBOOK`, `MICROSOFT`, and `OIDC` with its URLs (below) |
 | `OAUTH_APPLE_CLIENT_ID` `_TEAM_ID` `_KEY_ID` `_PRIVATE_KEY[_PATH]` | Apple: a Services ID and a `.p8` key instead of a secret |
 | `OAUTH_<PROVIDER>_REDIRECT_URI` | override, when it is not `<api_base>/account/oauth/<key>/callback` |
+| `OAUTH_OIDC_CLIENT_ID` `_CLIENT_SECRET` `_AUTHORIZE_URL` `_TOKEN_URL` `_USERINFO_URL` [`_NAME`] | the site's own OpenID provider (key `oidc`, 1.4.0): its three URLs https (plain http only to `127.0.0.1`, `localhost`, `[::1]`, for tests), the profile from userinfo; `_NAME` its button's name ("Single sign-on" unless set). Its `email_verified` links a sign-in to the account of that address: point it only at a provider that proves the addresses it gives. Made in code by `Configured::own` |
 
 Two providers, one interface. **SMTP** is the default: `EMAIL_PORT` picks the
 TLS mode (`465` implicit, anything else STARTTLS), and `EMAIL_FROM` must be a

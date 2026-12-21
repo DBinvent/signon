@@ -34,6 +34,8 @@ const ACCEPTED: &[Algorithm] = &[
     Algorithm::PS512,
     Algorithm::ES256,
     Algorithm::ES384,
+    // [yt-global] Ed25519: Better Auth's JWT plugin signs with it unless told otherwise (yt-global-id)
+    Algorithm::EdDSA,
 ];
 
 /// Clock skew allowed on `exp`/`nbf`/`iat`.
@@ -385,6 +387,33 @@ mod tests {
             base64_url(&claims(serde_json::json!({})).to_string())
         );
         assert!(verify(&none, &url).await.is_err());
+    }
+
+    /// [yt-global] an EdDSA (Ed25519) token verifies against its OKP key - Better Auth's default; the
+    /// key is made here with openssl, in a directory of the test's own, and goes with it
+    #[tokio::test]
+    async fn an_eddsa_token_verifies_against_its_okp_key() {
+        let dir = std::env::temp_dir().join(format!("signon-ed25519-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let pem = dir.join("k.pem");
+        let made = std::process::Command::new("openssl")
+            .args(["genpkey", "-algorithm", "ed25519", "-out"]).arg(&pem).status().unwrap();
+        assert!(made.success(), "openssl genpkey ed25519");
+        let der = std::process::Command::new("openssl")
+            .args(["pkey", "-pubout", "-outform", "DER", "-in"]).arg(&pem).output().unwrap().stdout;
+        let x = base64::Engine::encode(&base64::engine::general_purpose::URL_SAFE_NO_PAD, &der[der.len() - 32..]);
+        let url = serve_jwks(serde_json::json!({ "keys": [{ "kty": "OKP", "crv": "Ed25519", "alg": "EdDSA",
+            "use": "sig", "kid": "ed1", "x": x }] })).await;
+        backend();
+        let mut header = jsonwebtoken::Header::new(Algorithm::EdDSA);
+        header.kid = Some("ed1".to_string());
+        let key = jsonwebtoken::EncodingKey::from_ed_pem(&std::fs::read(&pem).unwrap()).unwrap();
+        let token = jsonwebtoken::encode(&header, &claims(serde_json::json!({})), &key).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(verify(&token, &url).await.unwrap().sub, "user-1");
+        let mut bad = token.clone();
+        bad.push('A');
+        assert!(verify(&bad, &url).await.is_err(), "another signature");
     }
 
     #[tokio::test]

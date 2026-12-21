@@ -215,7 +215,50 @@ pub const PROVIDERS: &[Provider] = &[
         nonce: false,
         response_mode: None,
     },
+    // [oidc-provider] Any OpenID provider the site names - its own identity service (YT global's
+    // `yt-global-id`, Better Auth): no URL of its own here, each from the environment
+    // (`OAUTH_OIDC_AUTHORIZE_URL`, `_TOKEN_URL`, `_USERINFO_URL`; `from_env`), its button's name
+    // from `OAUTH_OIDC_NAME`. The profile is userinfo's, over the access token, as LinkedIn's.
+    Provider {
+        key: "oidc",
+        display_name: "Single sign-on",
+        authorize_url: "",
+        token_url: "",
+        profile_url: "",
+        emails_url: "",
+        issuer: "",
+        jwks_url: "",
+        scope: "openid email profile",
+        shape: ProfileShape::Oidc,
+        pkce: true,
+        nonce: false,
+        response_mode: None,
+    },
 ];
+
+/// [oidc-provider] `u` a URL the client secret and a code may go to: https with a host and no
+/// user or password in it, or http to this host alone (`127.0.0.1`, `localhost`, `[::1]`: tests)
+pub fn own_provider_url(u: &str) -> bool {
+    let Ok(url) = reqwest::Url::parse(u) else { return false };
+    if !url.username().is_empty() || url.password().is_some() {
+        return false;
+    }
+    match (url.scheme(), url.host_str()) {
+        ("https", Some(h)) => !h.is_empty(),
+        ("http", Some(h)) => matches!(h, "127.0.0.1" | "localhost" | "[::1]"),
+        _ => false,
+    }
+}
+
+/// [oidc-provider] The site's own OpenID provider's endpoints and its button's name, from the
+/// variables `var` reads (`OAUTH_OIDC_<NAME>`): the authorize, token and userinfo URLs, each
+/// one [`own_provider_url`] takes; `None` when one is missing or not such a URL
+pub fn oidc_endpoints(var: impl Fn(&str) -> Option<String>) -> Option<(Endpoints, Option<String>)> {
+    let url = |name: &str| var(name).map(|u| u.trim().to_string()).filter(|u| own_provider_url(u));
+    let (authorize, token, profile) = (url("AUTHORIZE_URL")?, url("TOKEN_URL")?, url("USERINFO_URL")?);
+    let name = var("NAME").map(|n| n.trim().to_string()).filter(|n| !n.is_empty() && n.len() <= 64);
+    Some((Endpoints { authorize, token, profile, emails: String::new(), issuer: String::new(), jwks: String::new() }, name))
+}
 
 pub fn provider_by_key(key: &str) -> Option<&'static Provider> {
     PROVIDERS.iter().find(|p| p.key == key)
@@ -302,6 +345,8 @@ pub struct Configured {
     secret: ClientSecret,
     pub redirect_uri: String,
     pub endpoints: Endpoints,
+    /// [oidc-provider] the button's name in place of the provider's (`OAUTH_OIDC_NAME`)
+    pub label: Option<String>,
 }
 
 /// Hand-written so neither a client secret nor an Apple key can reach a log
@@ -328,7 +373,29 @@ impl Configured {
         redirect_uri: impl Into<String>,
     ) -> Option<Self> {
         let provider = provider_by_key(provider_key)?;
-        let client_id = client_id.into();
+        // [oidc-provider] a provider with no URL of its own is made by `own`, with its URLs
+        if provider.authorize_url.is_empty() {
+            return None;
+        }
+        Self::make(provider, client_id.into(), secret, redirect_uri.into(), Endpoints::of(provider))
+    }
+
+    /// [oidc-provider] The site's own OpenID provider (key `oidc`) at `endpoints` - each URL one
+    /// [`own_provider_url`] takes; `None` for any other, or empty credentials
+    pub fn own(
+        client_id: impl Into<String>,
+        secret: ClientSecret,
+        redirect_uri: impl Into<String>,
+        endpoints: Endpoints,
+    ) -> Option<Self> {
+        let provider = provider_by_key("oidc")?;
+        if ![&endpoints.authorize, &endpoints.token, &endpoints.profile].iter().all(|u| own_provider_url(u)) {
+            return None;
+        }
+        Self::make(provider, client_id.into(), secret, redirect_uri.into(), endpoints)
+    }
+
+    fn make(provider: &'static Provider, client_id: String, secret: ClientSecret, redirect_uri: String, endpoints: Endpoints) -> Option<Self> {
         if client_id.trim().is_empty() || secret.is_empty() {
             return None;
         }
@@ -339,9 +406,15 @@ impl Configured {
             provider,
             client_id,
             secret,
-            redirect_uri: redirect_uri.into(),
-            endpoints: Endpoints::of(provider),
+            redirect_uri,
+            endpoints,
+            label: None,
         })
+    }
+
+    /// [oidc-provider] The name its button shows: the configured one, else the provider's
+    pub fn label(&self) -> &str {
+        self.label.as_deref().unwrap_or(self.provider.display_name)
     }
 
     pub fn with_endpoints(mut self, endpoints: Endpoints) -> Self {
@@ -417,7 +490,17 @@ pub fn from_env(api_base_url: &str) -> Vec<Configured> {
         };
         let redirect_uri =
             var("REDIRECT_URI").unwrap_or_else(|| redirect_uri_for(api_base_url, provider.key));
-        let Some(configured) = Configured::new(provider.key, client_id, secret, redirect_uri) else {
+        // [oidc-provider] the site's own provider: its URLs from the environment, or none at all
+        let configured = if provider.key == "oidc" {
+            let Some((endpoints, name)) = oidc_endpoints(|n| var(n)) else {
+                tracing::warn!("OAUTH_OIDC_CLIENT_ID without OAUTH_OIDC_AUTHORIZE_URL, _TOKEN_URL and _USERINFO_URL (https): no oidc provider");
+                continue;
+            };
+            Configured::own(client_id, secret, redirect_uri, endpoints).map(|mut c| { c.label = name; c })
+        } else {
+            Configured::new(provider.key, client_id, secret, redirect_uri)
+        };
+        let Some(configured) = configured else {
             continue;
         };
         tracing::info!(provider = provider.key, redirect_uri = %configured.redirect_uri, "oauth provider configured");
@@ -779,6 +862,69 @@ mod tests {
         for key in ["apple", "amazon", "google", "facebook", "linkedin", "github", "microsoft"] {
             assert!(provider_by_key(key).is_some(), "{key} missing");
         }
+    }
+
+    /// [oidc-provider] the site's own provider: OIDC-shaped, PKCE, no URL of its own
+    #[test]
+    fn the_site_s_own_provider_has_no_url_of_its_own() {
+        let p = provider_by_key("oidc").expect("registered");
+        assert_eq!(p.shape, ProfileShape::Oidc);
+        assert!(p.pkce && p.asserts_email_verification());
+        assert!([p.authorize_url, p.token_url, p.profile_url, p.issuer, p.jwks_url].iter().all(|u| u.is_empty()));
+    }
+
+    /// [oidc-provider] its URLs from the environment: all three, https or this host; a name
+    #[test]
+    fn the_site_s_own_provider_takes_its_urls_and_name_from_the_environment() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| move |n: &str| pairs.iter().find(|(k, _)| *k == n).map(|(_, v)| v.to_string());
+        let full: &'static [(&'static str, &'static str)] = &[("AUTHORIZE_URL", "https://id.test/api/auth/oauth2/authorize"),
+            ("TOKEN_URL", " https://id.test/api/auth/oauth2/token "), ("USERINFO_URL", "https://id.test/api/auth/oauth2/userinfo"), ("NAME", " YT global ")];
+        let (e, name) = oidc_endpoints(env(full)).expect("configured");
+        assert_eq!((e.authorize.as_str(), e.token.as_str(), e.profile.as_str()),
+            ("https://id.test/api/auth/oauth2/authorize", "https://id.test/api/auth/oauth2/token", "https://id.test/api/auth/oauth2/userinfo"));
+        assert_eq!(name.as_deref(), Some("YT global"));
+        assert!(oidc_endpoints(env(&[("AUTHORIZE_URL", "https://a"), ("TOKEN_URL", "https://t")])).is_none(), "no userinfo");
+        assert!(oidc_endpoints(env(&[("AUTHORIZE_URL", "http://id.test/a"), ("TOKEN_URL", "https://t"), ("USERINFO_URL", "https://u")])).is_none(),
+            "plain http to another host");
+        let local = oidc_endpoints(env(&[("AUTHORIZE_URL", "http://127.0.0.1:9/a"), ("TOKEN_URL", "http://localhost:9/t"), ("USERINFO_URL", "https://u")]));
+        assert_eq!(local.map(|(_, n)| n), Some(None), "this host for tests; no name: none");
+    }
+
+    /// [oidc-provider] where a secret and a code may go: https, or http to this very host
+    #[test]
+    fn the_own_provider_s_urls_are_https_or_this_host_exactly() {
+        for ok in ["https://id.test/t", "http://127.0.0.1:9/t", "http://localhost/t", "http://[::1]:9/t"] {
+            assert!(own_provider_url(ok), "{ok}");
+        }
+        for bad in ["http://localhost@evil.example/t", "http://127.0.0.1.evil.example/t", "http://localhost.evil.example/t",
+            "https://user:pw@id.test/t", "http://id.test/t", "ftp://id.test/t", "https://", "", "localhost/t"] {
+            assert!(!own_provider_url(bad), "{bad}");
+        }
+    }
+
+    /// [oidc-provider] no generic provider without its URLs: `new` refuses it, `own` takes it with them
+    #[test]
+    fn the_own_provider_is_never_made_without_its_urls() {
+        assert!(Configured::new("oidc", "id", ClientSecret::Static("s".into()), "https://site/cb").is_none());
+        let e = |t: &str| Endpoints { authorize: "https://id.test/a".into(), token: t.into(), profile: "https://id.test/u".into(),
+            emails: String::new(), issuer: String::new(), jwks: String::new() };
+        assert!(Configured::own("id", ClientSecret::Static("s".into()), "https://site/cb", e("")).is_none(), "no token URL");
+        assert!(Configured::own("id", ClientSecret::Static("s".into()), "https://site/cb", e("http://evil.example/t")).is_none());
+        assert!(Configured::own("", ClientSecret::Static("s".into()), "https://site/cb", e("https://id.test/t")).is_none(), "no client");
+        let c = Configured::own("id", ClientSecret::Static("s".into()), "https://site/cb", e("https://id.test/t")).unwrap();
+        assert_eq!((c.provider.key, c.endpoints.token.as_str()), ("oidc", "https://id.test/t"));
+    }
+
+    /// [oidc-provider] a button's name: the configured one, else the provider's
+    #[test]
+    fn a_label_is_the_configured_name_or_the_provider_s() {
+        let e = Endpoints { authorize: "https://id.test/a".into(), token: "https://id.test/t".into(), profile: "https://id.test/u".into(),
+            emails: String::new(), issuer: String::new(), jwks: String::new() };
+        let mut c = Configured::own("id", ClientSecret::Static("s".into()), "https://site/cb", e).unwrap();
+        assert_eq!(c.label(), "Single sign-on");
+        c.label = Some("YT global".into());
+        assert_eq!(c.label(), "YT global");
+        assert_eq!(Configured::new("google", "id", ClientSecret::Static("s".into()), "https://site/cb").unwrap().label(), "Google");
     }
 
     #[test]

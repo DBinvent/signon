@@ -127,9 +127,33 @@ fn a_token_carries_the_subject_and_its_version() {
     assert_eq!(verify(b"key", &t).unwrap(), (uid(), 7));
     assert!(verify(b"other", &t).is_err());
     let old = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
-        &TokenClaims { sub: uid().to_string(), ver: 1, iat: 0, exp: 1, lv: BTreeMap::new() },
+        &TokenClaims { sub: uid().to_string(), ver: 1, iat: 0, exp: 1, lv: BTreeMap::new(), aud: None },
         &jsonwebtoken::EncodingKey::from_secret(b"key").unwrap()).unwrap();
     assert!(verify(b"key", &old).is_err(), "expired");
+}
+
+/// [aud] a token naming its database opens that one only: verify_for it; another database, a
+/// token naming none, and the plain verify all refuse it
+#[test]
+fn a_token_naming_its_database_opens_that_one_only() {
+    let s = Subject { version: 5, ..subject(&["staff"], &[], None) };
+    let lv: BTreeMap<String, i16> = [("sal".to_string(), 2)].into_iter().collect();
+    let t = issue_for(b"key", &s, 60, &lv, Some("a_7f3k")).unwrap();
+    assert_eq!(verify_for(b"key", &t, "a_7f3k").unwrap(), (uid(), 5, lv.clone()));
+    assert!(verify_for(b"key", &t, "a_other").is_err(), "another tenant's database");
+    assert!(verify(b"key", &t).is_err(), "the plain check: a database's token is not a token of any");
+    assert!(verify_levels(b"key", &t).is_err());
+    assert!(verify_for(b"other", &t, "a_7f3k").is_err(), "another key");
+    let plain = issue_at(b"key", &s, 60, &lv).unwrap();
+    assert!(verify_for(b"key", &plain, "a_7f3k").is_err(), "a token naming none opens no database's");
+    assert_eq!(verify_levels(b"key", &plain).unwrap(), (uid(), 5, lv.clone()), "as before");
+    assert_eq!(issue_for(b"key", &s, 60, &lv, None).map(|t| verify(b"key", &t).is_ok()).ok(), Some(true), "None: as issue_at");
+    assert!(issue_for(b"key", &s, 60, &lv, Some(" ")).is_err(), "an empty database names none");
+    assert!(verify_for(b"key", &t, "").is_err());
+    let listed = jsonwebtoken::encode(&jsonwebtoken::Header::new(jsonwebtoken::Algorithm::HS256),
+        &serde_json::json!({ "sub": uid().to_string(), "ver": 5, "iat": 0, "exp": chrono::Utc::now().timestamp() + 60, "aud": ["a_other", "a_7f3k"] }),
+        &jsonwebtoken::EncodingKey::from_secret(b"key").unwrap()).unwrap();
+    assert!(verify_for(b"key", &listed, "a_7f3k").is_err(), "a list of databases: no token issue_for mints, refused");
 }
 
 struct Seen(std::sync::Mutex<Vec<(Uuid, i64)>>);
@@ -341,6 +365,14 @@ async fn the_token_page() {
     let page = crate::routes::labac_token_answer(&on, Some(&s), false, now);
     let html = String::from_utf8(axum::body::to_bytes(page.into_body(), usize::MAX).await.unwrap().to_vec()).unwrap();
     assert!(html.contains("<textarea id=\"t\" readonly") && html.contains("navigator.clipboard"), "{html}");
+    // [aud] a page of a database's own labac tables: its tokens name that database
+    let mut db = on.clone();
+    db.labac.token_db = Some("a_7f3k".into());
+    let r = crate::routes::labac_token_answer(&db, Some(&s), true, now);
+    let body: serde_json::Value = serde_json::from_slice(&axum::body::to_bytes(r.into_body(), usize::MAX).await.unwrap()).unwrap();
+    let t = body["token"].as_str().unwrap();
+    assert_eq!(verify_for(b"key", t, "a_7f3k").unwrap().0, s.user_id);
+    assert!(verify(b"key", t).is_err());
 }
 
 /// [labac] a person's entry and a rule's pg_role in the database
@@ -685,6 +717,24 @@ fn a_groups_encryption_json_is_read_and_checked() {
         serde_json::json!({ "columns": { "a.b.c.d": { "secret": "" } } }),
         serde_json::json!({ "columns": { "a.b.c.d": { "secret": "k", "in_place": true, "version_column": "v" } } }),
         serde_json::json!({ "columns": { "a.b.c.d": { "secret": "k", "source": { "column": "other.t" } } } })] {
+        assert!(enc_group("g", &bad).is_err(), "{bad}");
+    }
+}
+
+/// [ukey] a column keyed by its rows' owners names its owner column alone: no secret, previous, version
+/// column or in-place beside it; an owner column in another table, or empty, is refused
+#[test]
+fn an_owner_keyed_column_names_its_owner_column_alone() {
+    let g = enc_group("people", &serde_json::json!({ "columns": {
+        "app.public.person.card": { "owner_column": "user_id", "type": "text" } } })).unwrap();
+    let c = &g.columns["app.public.person.card"];
+    assert_eq!((c.owner_column.as_deref(), c.secret.as_str(), c.r#type.as_str()), (Some("user_id"), "", "text"));
+    for bad in [serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": "u", "secret": "k" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": "u", "previous": "k0" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": "u", "version_column": "v" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": "u", "in_place": true } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": "other.u" } } }),
+        serde_json::json!({ "columns": { "a.b.c.d": { "owner_column": " " } } })] {
         assert!(enc_group("g", &bad).is_err(), "{bad}");
     }
 }
