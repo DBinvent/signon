@@ -32,6 +32,7 @@ import {
 } from './ui'
 import { OauthButtons } from './oauth-buttons'
 import { SsoRequiredNotice } from './sso-sign-in'
+import { Turnstile, useTurnstileOn } from './turnstile'
 
 export function SignUpForm() {
   const router = useRouter()
@@ -45,6 +46,10 @@ export function SignUpForm() {
   // Pre-ticked: the welcome and occasional news, off with one click later.
   const [emails, setEmails] = useState(true)
   const [registeredHere, setRegisteredHere] = useState<RegisteredHereError | null>(null)
+  // [turnstile] the bot check's token, when the site has one; a new widget token after each try
+  const botOn = useTurnstileOn()
+  const [botToken, setBotToken] = useState('')
+  const [botTry, setBotTry] = useState(0)
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -70,7 +75,7 @@ export function SignUpForm() {
 
     setPending(true)
     try {
-      await account.register(email, password, displayName, { emails, another })
+      await account.register(email, password, displayName, { emails, another, turnstile: botToken || undefined })
       // Deliberately the same next step whether or not the address was already
       // registered — the server answers identically, and so must the UI, or
       // the page becomes the account-existence oracle the API refuses to be.
@@ -85,6 +90,7 @@ export function SignUpForm() {
       else setError(err instanceof AccountError ? err.message : 'Something went wrong.')
     } finally {
       setPending(false)
+      if (botOn) setBotTry((n) => n + 1)
     }
   }
 
@@ -168,7 +174,8 @@ export function SignUpForm() {
           disabled={pending}
         />
 
-        <SubmitButton pending={pending}>Create account</SubmitButton>
+        <Turnstile action="signup" onToken={setBotToken} resetKey={botTry} />
+        <SubmitButton pending={pending} disabled={botOn !== false && !botToken}>Create account</SubmitButton>
       </form>
 
       <OauthButtons redirectTo="/" />

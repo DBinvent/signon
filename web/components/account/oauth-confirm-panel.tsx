@@ -29,6 +29,7 @@ import {
 import { AccountShell, Field, Notice, SubmitButton, TextLink } from './ui'
 import { SsoRequiredNotice } from './sso-sign-in'
 import { NoProfilePanel } from './sso-finish-panel'
+import { Turnstile, useTurnstileOn } from './turnstile'
 
 const RESEND_COOLDOWN_SECONDS = 60
 /**
@@ -53,6 +54,10 @@ export function OauthConfirmPanel() {
   const [offer, setOffer] = useState<NoProfile | null>(null)
   const [misses, setMisses] = useState(0)
   const [cooldown, setCooldown] = useState(0)
+  // [turnstile] the bot check of the typed address (a provider that gave none, Steam's)
+  const botOn = useTurnstileOn()
+  const [botToken, setBotToken] = useState('')
+  const [botTry, setBotTry] = useState(0)
 
   useEffect(() => {
     if (!token) return
@@ -103,7 +108,7 @@ export function OauthConfirmPanel() {
     setError(null)
     setSsoRequired(null)
     try {
-      await account.pendingEmail(token, email)
+      await account.pendingEmail(token, email, botToken || undefined)
       codeSent(email.trim())
       setStage('code')
     } catch (err) {
@@ -111,6 +116,7 @@ export function OauthConfirmPanel() {
       else fail(err)
     } finally {
       setPending(false)
+      if (botOn) setBotTry((n) => n + 1)
     }
   }
 
@@ -288,7 +294,10 @@ export function OauthConfirmPanel() {
             onChange={(e) => setEmail(e.target.value)}
             disabled={pending}
           />
-          <SubmitButton pending={pending}>Send the code</SubmitButton>
+          <Turnstile action="confirm" onToken={setBotToken} resetKey={botTry} />
+          <SubmitButton pending={pending} disabled={botOn !== false && !botToken}>
+            Send the code
+          </SubmitButton>
           {address ? (
             <p className="text-center text-xs text-muted-foreground">
               <button

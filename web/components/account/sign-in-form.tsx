@@ -18,6 +18,7 @@ import {
 import { AccountShell, Field, Notice, SubmitButton, TextLink } from './ui'
 import { OauthButtons } from './oauth-buttons'
 import { SsoRequiredNotice } from './sso-sign-in'
+import { Turnstile, useTurnstileOn } from './turnstile'
 
 /**
  * The SSO and OAuth callbacks cannot return a JSON body — they are browser
@@ -56,6 +57,10 @@ export function SignInForm({ redirectTo = '/' }: { redirectTo?: string }) {
   )
   const [unverified, setUnverified] = useState(false)
   const [resent, setResent] = useState(false)
+  // [turnstile] the bot check's token, when the site has one; a new widget token after each try
+  const botOn = useTurnstileOn()
+  const [botToken, setBotToken] = useState('')
+  const [botTry, setBotTry] = useState(0)
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
@@ -64,7 +69,7 @@ export function SignInForm({ redirectTo = '/' }: { redirectTo?: string }) {
     setSsoRequired(null)
     setUnverified(false)
     try {
-      await account.login(email, password)
+      await account.login(email, password, botToken || undefined)
       router.push(redirectTo)
     } catch (err) {
       // Not a failed login but a different way in — and decided from the
@@ -85,6 +90,7 @@ export function SignInForm({ redirectTo = '/' }: { redirectTo?: string }) {
       if (err instanceof AccountError && err.status === 401) setUnverified(true)
     } finally {
       setPending(false)
+      if (botOn) setBotTry((n) => n + 1)
     }
   }
 
@@ -150,7 +156,8 @@ export function SignInForm({ redirectTo = '/' }: { redirectTo?: string }) {
           <TextLink href="/account/forgot">Forgot your password?</TextLink>
         </div>
 
-        <SubmitButton pending={pending}>Sign in</SubmitButton>
+        <Turnstile action="login" onToken={setBotToken} resetKey={botTry} />
+        <SubmitButton pending={pending} disabled={botOn !== false && !botToken}>Sign in</SubmitButton>
 
         {unverified && email ? (
           <p className="text-center text-xs text-muted-foreground">

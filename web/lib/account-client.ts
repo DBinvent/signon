@@ -173,6 +173,8 @@ export type SignUpChoices = {
   emails?: boolean
   /** "Create another account anyway". */
   another?: boolean
+  /** [turnstile] the bot check's token (action `signup`), when the site has one */
+  turnstile?: string
 }
 
 /**
@@ -278,8 +280,9 @@ export const account = {
 
   resendVerify: (email: string) => post<{ status: string }>('/verify/resend', { email }),
 
-  login: (email: string, password: string) =>
-    post<{ status: string; user: Account }>('/login', { email, password }),
+  /** `turnstile`: the bot check's token (action `login`), when the site has one */
+  login: (email: string, password: string, turnstile?: string) =>
+    post<{ status: string; user: Account }>('/login', { email, password, turnstile }),
 
   logout: () => post<{ status: string }>('/logout'),
 
@@ -291,7 +294,12 @@ export const account = {
       new_password: newPassword,
     }),
 
-  requestReset: (email: string) => post<{ status: string }>('/password-reset/request', { email }),
+  /** `turnstile`: the bot check's token (action `reset`), when the site has one */
+  requestReset: (email: string, turnstile?: string) =>
+    post<{ status: string }>('/password-reset/request', { email, turnstile }),
+
+  /** [turnstile] The bot check's widget key; `null` when the site checks no bot */
+  turnstileKey: () => call<{ site_key: string | null }>('/turnstile'),
 
   confirmReset: (token: string, newPassword: string) =>
     post<{ status: string }>('/password-reset/confirm', { token, new_password: newPassword }),
@@ -371,8 +379,9 @@ export const account = {
     call<PendingSignIn>(`/oauth/pending?token=${encodeURIComponent(token)}`),
 
   /** Sets the address to confirm (none from the provider, or a different one) and mails a code. */
-  pendingEmail: (token: string, email: string) =>
-    post<{ status: string }>('/oauth/pending/email', { token, email }),
+  /** `turnstile`: the bot check's token (action `confirm`), when the site has one */
+  pendingEmail: (token: string, email: string, turnstile?: string) =>
+    post<{ status: string }>('/oauth/pending/email', { token, email, turnstile }),
 
   /** Silently sends nothing while the server's resend cooldown is running. */
   pendingResend: (token: string) => post<{ status: string }>('/oauth/pending/resend', { token }),

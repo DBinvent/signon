@@ -42,6 +42,7 @@ err-notify-refused: "SO-E041 отклонено с кодом %{status}%{reason}
 err-notify-rate: "SO-E042 слишком много сообщений, повторите через %{secs} с"
 err-notify-unreachable: "SO-E043 не доставлено: %{why}"
 err-notify-mail: "SO-E044 письмо не отправлено: %{why}"
+err-bot-check: "SO-E045 проверка на бота не пройдена: обновите страницу и попробуйте снова"
 notify-not-url: "адрес не является URL"
 notify-not-https: "адрес не является https-URL"
 notify-telegram-incomplete: "каналу Telegram нужны токен бота и чат"

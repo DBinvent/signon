@@ -9,19 +9,24 @@
 import { useState } from 'react'
 import { account, AccountError } from '@/lib/account-client'
 import { AccountShell, Field, Notice, SubmitButton, TextLink } from './ui'
+import { Turnstile, useTurnstileOn } from './turnstile'
 
 export function ForgotForm() {
   const [email, setEmail] = useState('')
   const [pending, setPending] = useState(false)
   const [sent, setSent] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // [turnstile] the bot check's token, when the site has one; a new widget token after each try
+  const botOn = useTurnstileOn()
+  const [botToken, setBotToken] = useState('')
+  const [botTry, setBotTry] = useState(0)
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault()
     setPending(true)
     setError(null)
     try {
-      await account.requestReset(email)
+      await account.requestReset(email, botToken || undefined)
       setSent(true)
     } catch (err) {
       // The endpoint answers 200 for any address, so the only thing that can
@@ -29,6 +34,7 @@ export function ForgotForm() {
       setError(err instanceof AccountError ? err.message : 'Something went wrong.')
     } finally {
       setPending(false)
+      if (botOn) setBotTry((n) => n + 1)
     }
   }
 
@@ -69,7 +75,8 @@ export function ForgotForm() {
           onChange={(e) => setEmail(e.target.value)}
           disabled={pending}
         />
-        <SubmitButton pending={pending}>Send reset link</SubmitButton>
+        <Turnstile action="reset" onToken={setBotToken} resetKey={botTry} />
+        <SubmitButton pending={pending} disabled={botOn !== false && !botToken}>Send reset link</SubmitButton>
       </form>
     </AccountShell>
   )

@@ -54,6 +54,10 @@ pub mod jwt;
 #[cfg(feature = "oauth")]
 pub mod oauth;
 #[cfg(feature = "oauth")]
+pub mod steam;
+#[cfg(feature = "turnstile")]
+pub mod turnstile;
+#[cfg(feature = "oauth")]
 pub mod sso;
 #[cfg(feature = "sso")]
 pub mod oidc;

@@ -1,6 +1,6 @@
 [package]
 name = "signon"
-version = "1.4.0"
+version = "1.5.0"
 edition = "2021"
 description = "Shared user management for the your backoffices: registration, email verification, login sessions, password reset and OAuth2 SSO"
 readme = "README.md"
@@ -18,10 +18,14 @@ name = "signon"
 path = "src/lib.rs"
 
 [features]
-default = ["oauth", "cloudflare-email", "jwt-rust-crypto"]
+default = ["oauth", "cloudflare-email", "jwt-rust-crypto", "turnstile"]
 # SSO (GitHub / LinkedIn / Google). Off means no reqwest, no outbound HTTP at
 # all — a site that only wants email+password does not pay for it.
 oauth = ["dep:reqwest", "dep:urlencoding", "dep:jsonwebtoken"]
+# [turnstile] Cloudflare Turnstile's bot check on registration, sign-in and a password reset's mail:
+# on with TURNSTILE_SITE_KEY + TURNSTILE_SECRET set, nothing checked without them. Siteverify is an
+# HTTP POST, so it shares the optional reqwest dep.
+turnstile = ["dep:reqwest"]
 # The crypto backend of jsonwebtoken, for `oauth`: exactly one of the two.
 # `jwt-rust-crypto` is the default: pure Rust, so no C toolchain is needed by
 # a consuming repo. A service whose own jsonwebtoken is on aws-lc-rs takes

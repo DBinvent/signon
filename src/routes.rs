@@ -67,6 +67,8 @@ pub fn router(state: AccountState) -> Router {
     let authed = if state.config.labac.token_key.is_some() { authed.route("/labac/token", get(labac_token)) } else { authed };
 
     let router = public.merge(authed).merge(crate::account_mail::routes());
+    // [turnstile] the widget's key for the pages; `null` when the site checks no bot
+    let router = router.route("/turnstile", get(turnstile_key));
 
     #[cfg(feature = "oauth")]
     let router = router
@@ -497,6 +499,33 @@ struct RegisterReq {
     /// "Create another account anyway", after a `registered_here` answer.
     #[serde(default)]
     another: bool,
+    /// [turnstile] the widget's token (action `signup`)
+    #[serde(default)]
+    turnstile: Option<String>,
+}
+
+/// [turnstile] The widget's key: `{"site_key": "..."}`, or `null` when the site checks no bot
+async fn turnstile_key(State(state): State<AccountState>) -> Response {
+    #[cfg(feature = "turnstile")]
+    let key = crate::turnstile::settings(&state.config.app_base_url).map(|t| t.site_key.clone());
+    #[cfg(not(feature = "turnstile"))]
+    let key: Option<String> = { let _ = &state; None };
+    Json(json!({ "site_key": key })).into_response()
+}
+
+/// [turnstile] The bot check of a request of the surface `action`, when the site has one: `Some(403)`
+/// refused - before anything else of the request is looked at
+pub(crate) async fn bot_check(state: &AccountState, token: Option<&str>, action: &str, meta: &RequestMeta) -> Option<Response> {
+    #[cfg(feature = "turnstile")]
+    if let Some(t) = crate::turnstile::settings(&state.config.app_base_url) {
+        if let Err(why) = crate::turnstile::check(t, token, action, meta.ip.as_deref()).await {
+            tracing::info!(action, why, "turnstile: refused");
+            return Some((StatusCode::FORBIDDEN, Json(crate::i18n::error_body("err-bot-check", &[]))).into_response());
+        }
+    }
+    #[cfg(not(feature = "turnstile"))]
+    let _ = (state, token, action, meta);
+    None
 }
 
 pub(crate) fn yes() -> bool {
@@ -509,6 +538,9 @@ async fn register(
     meta: RequestMeta,
     Json(req): Json<RegisterReq>,
 ) -> Response {
+    if let Some(refused) = bot_check(&state, req.turnstile.as_deref(), "signup", &meta).await {
+        return refused;
+    }
     let Some(email) = normalize_email(&req.email) else {
         return bad_request("err-invalid-email").into_response();
     };
@@ -908,6 +940,17 @@ async fn resend_verify(
 struct LoginReq {
     email: String,
     password: String,
+    /// [turnstile] the widget's token (action `login`)
+    #[serde(default)]
+    turnstile: Option<String>,
+}
+
+/// [turnstile] A password reset's request: the address and the widget's token (action `reset`)
+#[derive(Deserialize)]
+struct ResetReq {
+    email: String,
+    #[serde(default)]
+    turnstile: Option<String>,
 }
 
 async fn login(
@@ -916,6 +959,9 @@ async fn login(
     meta: RequestMeta,
     Json(req): Json<LoginReq>,
 ) -> Response {
+    if let Some(refused) = bot_check(&state, req.turnstile.as_deref(), "login", &meta).await {
+        return refused;
+    }
     // Not `normalize_email`s rejection path: an unparseable address is just a
     // failed login, and saying so would be a different answer than a wrong
     // password.
@@ -1119,8 +1165,11 @@ async fn change_password(
 async fn password_reset_request(
     State(state): State<AccountState>,
     meta: RequestMeta,
-    Json(req): Json<EmailOnlyReq>,
+    Json(req): Json<ResetReq>,
 ) -> Response {
+    if let Some(refused) = bot_check(&state, req.turnstile.as_deref(), "reset", &meta).await {
+        return refused;
+    }
     let Some(email) = normalize_email(&req.email) else {
         return ok().into_response();
     };
@@ -1369,6 +1418,7 @@ pub(crate) fn safe_redirect(raw: Option<&str>) -> Option<String> {
 #[cfg(feature = "oauth")]
 async fn oauth_start(
     State(state): State<AccountState>,
+    jar: CookieJar,
     Path(provider_key): Path<String>,
     Query(q): Query<OauthStartQuery>,
     crate::current_user::OptionalUser(user): crate::current_user::OptionalUser,
@@ -1419,8 +1469,19 @@ async fn oauth_start(
         return internal_error().into_response();
     }
 
-    axum::response::Redirect::to(&configured.authorize_url(&state_value, &challenge, &nonce))
-        .into_response()
+    let to = axum::response::Redirect::to(&configured.authorize_url(&state_value, &challenge, &nonce));
+    // [steam] no PKCE: the flow bound to this browser by a cookie of its state's hash
+    if configured.provider.shape == crate::oauth::ProfileShape::Steam {
+        let mut c = Cookie::new(crate::steam::FLOW_COOKIE, token::hash(&state_value));
+        c.set_http_only(true);
+        c.set_secure(state.config.secure_cookies);
+        c.set_same_site(SameSite::Lax);
+        c.set_path("/");
+        c.set_max_age(Some(time::Duration::minutes(crate::steam::FLOW_COOKIE_MIN)));
+        return (jar.add(c), to).into_response();
+    }
+    let _ = jar;
+    to.into_response()
 }
 
 #[cfg(feature = "oauth")]
@@ -1456,8 +1517,13 @@ async fn oauth_callback(
     meta: RequestMeta,
     Path(provider_key): Path<String>,
     Query(q): Query<OauthCallbackQuery>,
+    axum::extract::RawQuery(raw): axum::extract::RawQuery,
 ) -> Response {
-    finish_oauth(&state, jar, meta, &provider_key, q.code, q.state, q.error, None).await
+    // [steam] its assertion is the whole query, its `openid.*` fields
+    let openid = crate::oauth::provider_by_key(&provider_key)
+        .is_some_and(|p| p.shape == crate::oauth::ProfileShape::Steam)
+        .then(|| raw.unwrap_or_default());
+    finish_oauth(&state, jar, meta, &provider_key, q.code, q.state, q.error, None, openid).await
 }
 
 /// The `form_post` callback. Only Apple answers this way; any other provider
@@ -1476,7 +1542,7 @@ async fn oauth_callback_form(
         return (StatusCode::METHOD_NOT_ALLOWED, Json(crate::i18n::error_body("err-method", &[])))
             .into_response();
     }
-    finish_oauth(&state, jar, meta, &provider_key, f.code, f.state, f.error, f.user).await
+    finish_oauth(&state, jar, meta, &provider_key, f.code, f.state, f.error, f.user, None).await
 }
 
 /// The browser is here, not an API client, so failures end as a redirect
@@ -1501,6 +1567,7 @@ async fn finish_oauth(
     state_value: Option<String>,
     error: Option<String>,
     apple_user: Option<String>,
+    openid: Option<String>,
 ) -> Response {
     let fail = |reason: &str| -> Response {
         tracing::warn!(provider = %provider_key, reason, "oauth callback rejected");
@@ -1517,8 +1584,11 @@ async fn finish_oauth(
     if error.is_some() {
         return fail("provider returned an error");
     }
-    let (Some(code), Some(state_value)) = (code, state_value) else {
-        return fail("missing code or state");
+    // [steam] an OpenID assertion in place of a code
+    let (code, state_value) = match (code, state_value, openid.is_some()) {
+        (_, Some(s), true) => (String::new(), s),
+        (Some(c), Some(s), false) => (c, s),
+        _ => return fail("missing code or state"),
     };
 
     let flow = match db::take_oauth_state(
@@ -1544,6 +1614,20 @@ async fn finish_oauth(
         return fail("provider no longer configured");
     };
 
+    let profile = if let Some(query) = openid.as_deref() {
+        // [steam] the browser that started the flow only: its cookie holds the state's hash
+        if jar.get(crate::steam::FLOW_COOKIE).map(|c| c.value()) != Some(token::hash(&state_value).as_str()) {
+            return fail("steam flow of another browser");
+        }
+        // [steam] the assertion checked here and by Steam; the state taken above made it single-use
+        match configured.steam_profile(query, &state_value).await {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!(%e, "steam assertion");
+                return fail("steam assertion refused");
+            }
+        }
+    } else {
     // [code-hash] kept nowhere: made again from the state the provider handed back
     let verifier = match (flow.pkce_verifier.is_empty(), state.config.data_key.as_ref()) {
         (true, Some(k)) => crate::code_hash::pkce_verifier(k, &state_value),
@@ -1556,7 +1640,7 @@ async fn finish_oauth(
             return fail("code exchange failed");
         }
     };
-    let profile = match configured
+    match configured
         .fetch_profile(&tokens, flow.nonce.as_deref(), apple_user.as_deref())
         .await
     {
@@ -1565,6 +1649,7 @@ async fn finish_oauth(
             tracing::error!(%e, "oauth profile fetch");
             return fail("profile fetch failed");
         }
+    }
     };
 
     let resolved = match resolve_oauth_user(state, provider_key, &profile, flow.link_user_id, meta.ip.as_deref()).await {
@@ -2001,6 +2086,10 @@ async fn pending_status(State(state): State<AccountState>, Query(q): Query<Pendi
 struct PendingEmailReq {
     token: String,
     email: String,
+    /// [turnstile] the widget's token (action `confirm`): the address is typed here, and a code mailed
+    /// to it - the way a provider that gives none (Steam) would let a bot mail anyone
+    #[serde(default)]
+    turnstile: Option<String>,
 }
 
 /// Sets the address to confirm (when the provider gave none, or the user
@@ -2011,6 +2100,9 @@ async fn pending_email(
     meta: RequestMeta,
     Json(req): Json<PendingEmailReq>,
 ) -> Response {
+    if let Some(refused) = bot_check(&state, req.turnstile.as_deref(), "confirm", &meta).await {
+        return refused;
+    }
     let Some(email) = normalize_email(&req.email) else {
         return bad_request("err-invalid-email").into_response();
     };

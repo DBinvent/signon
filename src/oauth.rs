@@ -55,6 +55,10 @@ pub enum ProfileShape {
     /// mutable, so trusting it lets any tenant sign in as any address (the
     /// "nOAuth" takeover). There is no `email_verified`.
     Microsoft,
+    /// [steam] Steam: OpenID 2.0, not OAuth2 - a signed assertion of the SteamID, checked by Steam
+    /// itself (`steam.rs`); no email at all, the persona name from the Web API when the site has a
+    /// key. Signed in by [`Configured::steam_profile`], never by a code exchange.
+    Steam,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -91,7 +95,7 @@ impl Provider {
     pub fn asserts_email_verification(&self) -> bool {
         !matches!(
             self.shape,
-            ProfileShape::Amazon | ProfileShape::Facebook | ProfileShape::Microsoft
+            ProfileShape::Amazon | ProfileShape::Facebook | ProfileShape::Microsoft | ProfileShape::Steam
         )
     }
 }
@@ -212,6 +216,23 @@ pub const PROVIDERS: &[Provider] = &[
         scope: "openid email profile",
         shape: ProfileShape::Microsoft,
         pkce: true,
+        nonce: false,
+        response_mode: None,
+    },
+    // [steam] OpenID 2.0: no token endpoint, no scope; the profile URL is the Web API's persona name
+    // (`OAUTH_STEAM_API_KEY`), and `OAUTH_STEAM_ENABLED=1` turns it on without a key (`from_env`).
+    Provider {
+        key: "steam",
+        display_name: "Steam",
+        authorize_url: crate::steam::OP_ENDPOINT,
+        token_url: "",
+        profile_url: crate::steam::SUMMARIES_URL,
+        emails_url: "",
+        issuer: "",
+        jwks_url: "",
+        scope: "",
+        shape: ProfileShape::Steam,
+        pkce: false,
         nonce: false,
         response_mode: None,
     },
@@ -396,7 +417,8 @@ impl Configured {
     }
 
     fn make(provider: &'static Provider, client_id: String, secret: ClientSecret, redirect_uri: String, endpoints: Endpoints) -> Option<Self> {
-        if client_id.trim().is_empty() || secret.is_empty() {
+        // [steam] no secret of Steam's own: the Web API key, when the site has one
+        if client_id.trim().is_empty() || (secret.is_empty() && provider.shape != ProfileShape::Steam) {
             return None;
         }
         if matches!(secret, ClientSecret::Apple(_)) != (provider.shape == ProfileShape::AppleIdToken) {
@@ -457,6 +479,19 @@ pub fn from_env(api_base_url: &str) -> Vec<Configured> {
     for provider in PROVIDERS {
         let upper = provider.key.to_uppercase();
         let var = |name: &str| std::env::var(format!("OAUTH_{upper}_{name}")).ok();
+        // [steam] no client id: on with a Web API key (the persona name) or OAUTH_STEAM_ENABLED=1
+        if provider.shape == ProfileShape::Steam {
+            let key = var("API_KEY").map(|k| k.trim().to_string()).unwrap_or_default();
+            if key.is_empty() && var("ENABLED").as_deref().map(str::trim) != Some("1") {
+                continue;
+            }
+            let redirect_uri = var("REDIRECT_URI").unwrap_or_else(|| redirect_uri_for(api_base_url, provider.key));
+            if let Some(c) = Configured::new(provider.key, provider.key, ClientSecret::Static(key), redirect_uri) {
+                tracing::info!(provider = provider.key, redirect_uri = %c.redirect_uri, "oauth provider configured");
+                out.push(c);
+            }
+            continue;
+        }
         let Some(client_id) = var("CLIENT_ID") else {
             continue;
         };
@@ -509,6 +544,25 @@ pub fn from_env(api_base_url: &str) -> Vec<Configured> {
     out
 }
 
+impl Configured {
+    /// [steam] The profile of a Steam callback's assertion (`query`, the callback's raw query) of the
+    /// flow `state`: checked here, then by Steam; the persona name when the site has a Web API key
+    pub async fn steam_profile(&self, query: &str, state: &str) -> anyhow::Result<Profile> {
+        let fields = crate::steam::openid_fields(query).map_err(|e| anyhow::anyhow!("steam: {e}"))?;
+        let id = crate::steam::claimed_id(&fields, &crate::steam::return_to(&self.redirect_uri, state))
+            .map_err(|e| anyhow::anyhow!("steam: {e}"))?;
+        if !crate::steam::verify(&self.endpoints.authorize, &fields).await? {
+            anyhow::bail!("steam: the assertion is not Steam's");
+        }
+        let key = match &self.secret {
+            ClientSecret::Static(k) => k.as_str(),
+            ClientSecret::Apple(_) => "",
+        };
+        let name = crate::steam::fetch_name(&self.endpoints.profile, key, &id).await;
+        Ok(Profile { subject: id, email: None, email_verified: false, name })
+    }
+}
+
 // ---- PKCE -----------------------------------------------------------------
 
 /// `(verifier, challenge)` for PKCE S256.
@@ -537,6 +591,10 @@ pub struct TokenSet {
 
 impl Configured {
     pub fn authorize_url(&self, state: &str, challenge: &str, nonce: &str) -> String {
+        if self.provider.shape == ProfileShape::Steam {
+            let rt = crate::steam::return_to(&self.redirect_uri, state);
+            return crate::steam::authorize_url(&self.endpoints.authorize, &rt, &crate::steam::realm(&self.redirect_uri));
+        }
         let enc = urlencoding::encode;
         let mut url = format!(
             "{}?response_type=code&client_id={}&redirect_uri={}&scope={}&state={}",
@@ -681,6 +739,7 @@ impl Configured {
                     email_verified: false,
                 })
             }
+            ProfileShape::Steam => anyhow::bail!("steam signs in by its assertion (steam_profile), not a token"),
             ProfileShape::Microsoft => {
                 #[derive(Deserialize)]
                 struct MicrosoftUserinfo {
@@ -942,7 +1001,8 @@ mod tests {
             .filter(|p| !p.asserts_email_verification())
             .map(|p| p.key)
             .collect();
-        assert_eq!(unverified, ["amazon", "facebook", "microsoft"]);
+        // [steam] Steam gives no email at all: its first sign-in takes the mailed code too
+        assert_eq!(unverified, ["amazon", "facebook", "microsoft", "steam"]);
     }
 
     #[test]
