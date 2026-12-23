@@ -2349,9 +2349,9 @@ dependencies = [
 
 [[package]]
 name = "schema_guard_tokio"
-version = "2.6.3"
+version = "2.6.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f8a6483f2bcba30fe6ebc491aa9fc92c843511cf2374188746193588c9b71b3f"
+checksum = "27fe3db7b1433f1b7719f90d5117a59239694a3edbcf6d954cde85599364e540"
 dependencies = [
  "lazy_static",
  "regex",
@@ -2561,7 +2561,7 @@ dependencies = [
 
 [[package]]
 name = "signon"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "anyhow",
  "argon2",

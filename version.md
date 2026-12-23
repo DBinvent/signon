@@ -1,1 +1,1 @@
-1.5.0 - Steam sign-in (OpenID 2.0); Cloudflare Turnstile's bot check on sign-up, sign-in and a password reset
+1.5.1 - dependencies raised: schema_guard_tokio 2.6.4
