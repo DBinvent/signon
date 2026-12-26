@@ -1,1 +1,1 @@
-1.5.1 - dependencies raised: schema_guard_tokio 2.6.4
+1.5.2 - the account page and a site's front page say how you signed in; the name is the button to the account

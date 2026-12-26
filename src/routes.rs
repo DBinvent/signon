@@ -1074,9 +1074,25 @@ pub(crate) async fn account_json(state: &AccountState, user_id: Uuid) -> anyhow:
     })))
 }
 
+/// A session's `via` as the pages name it: a provider's key, `sso` for a customer's own connection (never which one),
+/// `password`, or whatever else let it in
+pub(crate) fn signed_in_with(via: &str) -> &str {
+    if via.starts_with("sso:") {
+        return "sso";
+    }
+    via.strip_prefix("oauth:").unwrap_or(via)
+}
+
 async fn me(State(state): State<AccountState>, user: CurrentUser) -> Response {
     match account_json(&state, user.id).await {
-        Ok(Some(body)) => Json(body).into_response(),
+        Ok(Some(mut body)) => {
+            // this session's own, so not in account_json: the sign-in answers share that
+            match db::session_via(&state.pool, user.session_id).await {
+                Ok(via) => body["signed_in_with"] = json!(via.as_deref().map(signed_in_with)),
+                Err(e) => tracing::warn!(%e, "how the session signed in"),
+            }
+            Json(body).into_response()
+        }
         Ok(None) => credential_error().into_response(),
         Err(e) => {
             tracing::error!(%e, "load account");

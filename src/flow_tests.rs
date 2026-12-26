@@ -749,6 +749,7 @@ mod brokered {
         assert_eq!(c.body["redirect_to"], "/keys");
         let cookie = c.session().expect("session");
         assert_eq!(h.me(&cookie).await.body["email"], email);
+        assert_eq!(h.me(&cookie).await.body["signed_in_with"], "google");
         let user = h.user_id(&email).await.unwrap();
         assert_eq!(h.session_via(user).await, ["oauth:google"]);
         assert!(seen.0.lock().unwrap().iter().any(|s| s.user_id == user && s.created));
@@ -807,6 +808,7 @@ mod brokered {
         assert!(set_cookie.contains("Max-Age=7200"), "{set_cookie}");
         let user = h.user_id(&email).await.unwrap();
         assert_eq!(h.session_via(user).await, [format!("sso:{conn}")]);
+        assert_eq!(h.me(&c.session().expect("session")).await.body["signed_in_with"], "sso", "never which connection");
         let linked = crate::users_for_connection(&h.state.pool, conn).await.unwrap();
         assert_eq!(linked.len(), 1);
         let s = seen.0.lock().unwrap().iter().find(|s| s.user_id == user).cloned().unwrap();

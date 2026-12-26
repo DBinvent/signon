@@ -1,6 +1,6 @@
 [package]
 name = "signon"
-version = "1.5.1"
+version = "1.5.2"
 edition = "2021"
 description = "Shared user management for the your backoffices: registration, email verification, login sessions, password reset and OAuth2 SSO"
 readme = "README.md"

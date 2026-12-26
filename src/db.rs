@@ -534,6 +534,15 @@ pub async fn create_session(
     .await?)
 }
 
+/// How the session got in: `password`, `oauth:<provider>`, `sso:<connection id>`; `None` for one that says nothing
+pub async fn session_via(pool: &PgPool, id: Uuid) -> anyhow::Result<Option<String>> {
+    Ok(sqlx::query_scalar::<_, Option<String>>("SELECT via FROM sessions WHERE id = $1")
+        .bind(id)
+        .fetch_optional(pool)
+        .await?
+        .flatten())
+}
+
 /// Every session minted through one route in — `sso:<connection id>` when a
 /// connection is suspended. Returns how many went.
 pub async fn delete_sessions_via(pool: &PgPool, via: &str) -> anyhow::Result<u64> {
@@ -726,7 +735,7 @@ pub async fn roles_for_user(pool: &PgPool, user_id: Uuid) -> anyhow::Result<Vec<
 // [api] what crate::api's callers manage roles with (an etcd server's user and role calls)
 
 pub async fn role_names(pool: &PgPool) -> anyhow::Result<Vec<String>> {
-    Ok(sqlx::query_scalar::<_, String>("SELECT name FROM roles ORDER BY name").fetch_all(pool).await?)
+    Ok(sqlx::query_scalar::<_, String>("SELECT name FROM roles ORDER BY name COLLATE \"C\"").fetch_all(pool).await?)
 }
 
 pub async fn add_role(pool: &PgPool, role: &str) -> anyhow::Result<bool> {

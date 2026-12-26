@@ -14,28 +14,13 @@ import {
   AccountError,
   passwordProblem,
   PASSWORD_MIN_LEN,
+  PROVIDER_NAMES,
+  signedInWith,
   type Account,
   type Provider,
   type SessionInfo,
 } from '@/lib/account-client'
 import { Checkbox, Field, Notice, SubmitButton, TextLink } from './ui'
-
-/**
- * How an identity's provider key reads on screen. The server's own names
- * cover only the providers configured right now — an identity can outlive
- * its provider's credentials — and "sso", a customer's own IdP, is never in
- * that list at all.
- */
-const PROVIDER_NAMES: Record<string, string> = {
-  apple: 'Apple',
-  amazon: 'Amazon',
-  google: 'Google',
-  facebook: 'Facebook',
-  linkedin: 'LinkedIn',
-  github: 'GitHub',
-  microsoft: 'Microsoft',
-  sso: 'Organization SSO',
-}
 
 function providerName(key: string, configured: Provider[]): string {
   return PROVIDER_NAMES[key] ?? configured.find((p) => p.key === key)?.name ?? key
@@ -87,6 +72,7 @@ export function AccountPanel() {
             value={me.email ?? <span className="text-muted-foreground">no email</span>}
           />
           <Row label="Name" value={me.display_name ?? '—'} />
+          {signedInWith(me) ? <Row label="Signed in with" value={signedInWith(me)} /> : null}
           <Row label="Roles" value={me.roles.length ? me.roles.join(', ') : '—'} />
         </dl>
         <div className="mt-5">

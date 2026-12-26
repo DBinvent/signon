@@ -35,6 +35,31 @@ export type Account = {
   identities: Identity[]
   /** The welcome and news — off from the sign-up box, a mailed link, or the profile page. */
   emails_enabled: boolean
+  /** How this session signed in: a provider's key, "sso" or "password"; none from a server older than 1.5.2. */
+  signed_in_with?: string | null
+}
+
+/**
+ * How an identity's provider key reads on screen. The server's own names cover only the providers configured right
+ * now: an identity can outlive its provider's credentials, and "sso", a customer's own IdP, is never in that list.
+ */
+export const PROVIDER_NAMES: Record<string, string> = {
+  apple: 'Apple',
+  amazon: 'Amazon',
+  google: 'Google',
+  facebook: 'Facebook',
+  linkedin: 'LinkedIn',
+  github: 'GitHub',
+  microsoft: 'Microsoft',
+  steam: 'Steam',
+  sso: 'Organization SSO',
+}
+
+/** "Google", "Organization SSO", "email and password"; null when the server does not say */
+export function signedInWith(me: Account): string | null {
+  const way = me.signed_in_with
+  if (!way) return null
+  return way === 'password' ? 'email and password' : (PROVIDER_NAMES[way] ?? way)
 }
 
 export type SessionInfo = {
